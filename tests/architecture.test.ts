@@ -15,6 +15,7 @@ test('one clean-slate product has matching versions and a distinct Windows ident
   )
   expect(desktop.version).toBe(workspace.version)
   expect(runtime.version).toBe(workspace.version)
+  expect(workspace.repository).toBe('github:pmalik8/Copilot-API')
   expect(desktop.build.appId).toBe('com.pmalik8.modelbridge')
   expect(desktop.build.productName).toBe('ModelBridge')
   expect(desktop.build.electronLanguages).toEqual(['en-US'])
@@ -59,7 +60,7 @@ test('only published ModelBridge releases can attach validated Windows assets', 
         'runs-on': 'windows-latest',
       },
       'attach-assets': {
-        if: "github.event_name == 'release'",
+        if: "github.event_name == 'release' && github.repository == 'pmalik8/Copilot-API'",
         needs: 'build',
         permissions: { contents: 'write' },
       },
@@ -98,11 +99,11 @@ test('the Electron main process never blocks on synchronous child processes', ()
 
 test('documentation keeps legal attribution and identifies unsigned development downloads', () => {
   const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8')
-  const release = `https://github.com/pmalik8/Copilot-API/releases/download/modelbridge-v${workspace.version}`
   const installer = `ModelBridge.Setup.${workspace.version}.exe`
   expect(readme).toContain(`Development pre-release: ${workspace.version}`)
-  expect(readme).toContain(`${release}/${installer}`)
-  expect(readme).toContain(`${release}/${installer}.sha256`)
+  expect(readme).toContain('(https://github.com/pmalik8/Copilot-API/releases)')
+  expect(readme).toContain(`\`apps/modelbridge/release/${installer}\``)
+  expect(readme).toContain(`\`${installer}.sha256\``)
   expect(readme).toContain('not code-signed')
   expect(readme).toContain('not a verified production release')
   for (const target of [...readme.matchAll(/\[[^\]]*\]\(([^)]+)\)/gu)].map(

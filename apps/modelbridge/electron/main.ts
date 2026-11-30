@@ -953,10 +953,7 @@ async function initialize(): Promise<void> {
   })
   handle('modelbridge:open-release', async () => {
     const page = updateState.latest?.pageUrl
-    if (
-      !page?.startsWith('https://github.com/pmalik8/Copilot-API/releases/tag/')
-    )
-      throw new Error('No release page is available.')
+    if (!page) throw new Error('No release page is available.')
     await shell.openExternal(page)
   })
   const movableTarget = (input: unknown) => {

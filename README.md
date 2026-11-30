@@ -7,27 +7,28 @@ The new desktop structure retains the original Copilot API's direct
 authentication, token exchange, forwarding and protocol translations.
 **There is no Copilot SDK integration.**
 
-**Development pre-release: 0.1.7**, the latest ModelBridge release.
+**Development pre-release: 0.1.1** for `pmalik8/Copilot-API`.
 
-I download the unsigned Windows installer from the
-[ModelBridge 0.1.7 release](https://github.com/pmalik8/Copilot-API/releases/tag/modelbridge-v0.1.7):
+Once `modelbridge-v0.1.1` is published with both assets, download
+`ModelBridge.Setup.0.1.1.exe` and `ModelBridge.Setup.0.1.1.exe.sha256` from
+[this repository's GitHub Releases](https://github.com/pmalik8/Copilot-API/releases).
+Compare `Get-FileHash .\ModelBridge.Setup.0.1.1.exe -Algorithm SHA256` with the
+downloaded checksum. Windows may warn about an unknown publisher because this
+development build is not code-signed. The same installer serves hosts and clients.
 
-- [Windows installer](https://github.com/pmalik8/Copilot-API/releases/download/modelbridge-v0.1.7/ModelBridge.Setup.0.1.7.exe)
-- [SHA256 checksum](https://github.com/pmalik8/Copilot-API/releases/download/modelbridge-v0.1.7/ModelBridge.Setup.0.1.7.exe.sha256)
-
-I compare `Get-FileHash .\ModelBridge.Setup.0.1.7.exe -Algorithm SHA256`
-with the downloaded checksum before running the installer. Windows may warn
-about an unknown publisher because this development build is not code-signed.
-I use the same installer on the host and client machines. If 0.1.3 or later is
-installed, I can use **Update to 0.1.7** in the app instead of reinstalling.
+The historical `0.1.7` release used a different installation identity and update
+feed. It will not upgrade automatically to `0.1.1`, and the new updater does not
+offer the historical `0.1.7` package. Exit the old app and use its own uninstaller
+before reusing its installation folder. Keep the existing data folder and
+select it in the new installer to retain your settings.
 
 To build the unsigned Windows development installer locally, I run
 `bun run --cwd apps/modelbridge package:win`. Its output is
-`apps/modelbridge/release/ModelBridge.Setup.0.1.7.exe`. This is a test
+`apps/modelbridge/release/ModelBridge.Setup.0.1.1.exe`. This is a test
 candidate, not a verified production release; installation/upgrade/uninstall
 and the real two-machine acceptance test are still pending.
 
-## What's new in 0.1.7: tunnel reconnect and clearer connection errors
+## Inherited improvements: tunnel reconnect and clearer connection errors
 
 - **Dropped tunnels recover.** After sleep or a network change, the
   `devtunnel host` process could stay alive while the relay had **0 host
