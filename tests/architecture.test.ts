@@ -15,7 +15,7 @@ test('one clean-slate product has matching versions and a distinct Windows ident
   )
   expect(desktop.version).toBe(workspace.version)
   expect(runtime.version).toBe(workspace.version)
-  expect(desktop.build.appId).toBe('com.rajathnaik.modelbridge')
+  expect(desktop.build.appId).toBe('com.pmalik8.modelbridge')
   expect(desktop.build.productName).toBe('ModelBridge')
   expect(desktop.build.electronLanguages).toEqual(['en-US'])
   expect(desktop.build.nsis.oneClick).toBe(false)
@@ -98,7 +98,7 @@ test('the Electron main process never blocks on synchronous child processes', ()
 
 test('documentation keeps legal attribution and identifies unsigned development downloads', () => {
   const readme = fs.readFileSync(path.join(root, 'README.md'), 'utf8')
-  const release = `https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v${workspace.version}`
+  const release = `https://github.com/pmalik8/Copilot-API/releases/download/modelbridge-v${workspace.version}`
   const installer = `ModelBridge.Setup.${workspace.version}.exe`
   expect(readme).toContain(`Development pre-release: ${workspace.version}`)
   expect(readme).toContain(`${release}/${installer}`)

@@ -74,7 +74,7 @@ import { channels, type Channel, type EmitChunk } from './channels'
 import { controlKeyId, startControlServer } from './control'
 
 app.setName('ModelBridge')
-app.setAppUserModelId('com.rajathnaik.modelbridge')
+app.setAppUserModelId('com.pmalik8.modelbridge')
 const override = app.commandLine.getSwitchValue('user-data-dir')
 const installDir = path.dirname(process.execPath)
 const defaultDataDir = path.join(app.getPath('appData'), 'ModelBridge')
@@ -954,9 +954,7 @@ async function initialize(): Promise<void> {
   handle('modelbridge:open-release', async () => {
     const page = updateState.latest?.pageUrl
     if (
-      !page?.startsWith(
-        'https://github.com/rajathnaik/Copilot-API/releases/tag/',
-      )
+      !page?.startsWith('https://github.com/pmalik8/Copilot-API/releases/tag/')
     )
       throw new Error('No release page is available.')
     await shell.openExternal(page)

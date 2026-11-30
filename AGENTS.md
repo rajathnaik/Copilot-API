@@ -10,7 +10,7 @@
   the Copilot SDK or replace conversations with lossy prompt serialization.
 - `apps/modelbridge/` owns Electron, IPC, profile composition, UI,
   tray and external CLI processes. Its new app ID is
-  `com.rajathnaik.modelbridge`. Install and data folders are chosen in the
+  `com.pmalik8.modelbridge`. Install and data folders are chosen in the
   installer (defaults `%LOCALAPPDATA%\Programs\ModelBridge` and
   `%APPDATA%\ModelBridge`). The data folder is recorded in
   `HKCU\Software\ModelBridge\DataDir` and in `data-location.txt` beside the

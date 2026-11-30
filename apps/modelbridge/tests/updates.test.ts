@@ -27,7 +27,7 @@ function release(
     draft: options.draft ?? false,
     prerelease: options.prerelease ?? true,
     published_at: '2026-11-03T00:00:00Z',
-    html_url: `https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v${version}`,
+    html_url: `https://github.com/pmalik8/Copilot-API/releases/tag/modelbridge-v${version}`,
     assets: (options.assets ?? [name, `${name}.sha256`]).map((asset) => ({
       name: asset,
       browser_download_url: `https://example.test/${asset}`,
@@ -74,7 +74,7 @@ function update(content: Buffer): AvailableUpdate {
     tag: 'modelbridge-v0.1.4',
     prerelease: true,
     publishedAt: null,
-    pageUrl: 'https://github.com/rajathnaik/Copilot-API/releases',
+    pageUrl: 'https://github.com/pmalik8/Copilot-API/releases',
     installerUrl: 'https://example.test/installer',
     checksumUrl: 'https://example.test/checksum',
     size: content.length,

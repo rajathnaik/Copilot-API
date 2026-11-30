@@ -17,8 +17,8 @@ Use this project responsibly to avoid account restrictions.
 
 ## Project Lineage
 
-This repository, [`rajathnaik/Copilot-API`](https://github.com/rajathnaik/Copilot-API),
-is maintained by Rajath Naik. It builds on
+This repository, [`pmalik8/Copilot-API`](https://github.com/pmalik8/Copilot-API),
+is maintained by pmalik8. It builds on
 [`caozhiyuan/copilot-api`](https://github.com/caozhiyuan/copilot-api), which in turn
 continued [`ericc-ch/copilot-api`](https://github.com/ericc-ch/copilot-api).
 

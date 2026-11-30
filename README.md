@@ -10,10 +10,10 @@ authentication, token exchange, forwarding and protocol translations.
 **Development pre-release: 0.1.7**, the latest ModelBridge release.
 
 I download the unsigned Windows installer from the
-[ModelBridge 0.1.7 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.7):
+[ModelBridge 0.1.7 release](https://github.com/pmalik8/Copilot-API/releases/tag/modelbridge-v0.1.7):
 
-- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.7/ModelBridge.Setup.0.1.7.exe)
-- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.7/ModelBridge.Setup.0.1.7.exe.sha256)
+- [Windows installer](https://github.com/pmalik8/Copilot-API/releases/download/modelbridge-v0.1.7/ModelBridge.Setup.0.1.7.exe)
+- [SHA256 checksum](https://github.com/pmalik8/Copilot-API/releases/download/modelbridge-v0.1.7/ModelBridge.Setup.0.1.7.exe.sha256)
 
 I compare `Get-FileHash .\ModelBridge.Setup.0.1.7.exe -Algorithm SHA256`
 with the downloaded checksum before running the installer. Windows may warn
@@ -473,7 +473,7 @@ machine name, not a separate authenticated per-client credential.
 ## Current implementation
 
 - One Electron desktop application with its own Windows identity:
-  `com.rajathnaik.modelbridge`.
+  `com.pmalik8.modelbridge`.
 - A local, authenticated gateway on `127.0.0.1:4321`.
 - GitHub device-code sign-in for Copilot, subscription model discovery,
   short-lived Copilot token refresh, and forwarding to the account's service
@@ -946,12 +946,12 @@ original ChatGPT sign-in independently of a custom local provider.
 
 ## Source boundaries
 
-| Location | Responsibility |
-| --- | --- |
-| [apps/modelbridge](apps/modelbridge/) | Desktop lifecycle, IPC, UI, profile composition, tray and CLI process management |
+| Location                              | Responsibility                                                                                                                          |
+| ------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------- |
+| [apps/modelbridge](apps/modelbridge/) | Desktop lifecycle, IPC, UI, profile composition, tray and CLI process management                                                        |
 | [packages/runtime](packages/runtime/) | Validated source contracts, explicit routing, gateway authentication, streaming, credential storage abstraction and tunnel provisioning |
-| [tests](tests/) | Product identity and architectural boundaries |
-| [scripts](scripts/) | Electron bootstrap, lint conventions and ModelBridge icon generation |
+| [tests](tests/)                       | Product identity and architectural boundaries                                                                                           |
+| [scripts](scripts/)                   | Electron bootstrap, lint conventions and ModelBridge icon generation                                                                    |
 
 The desktop bundles runtime and renderer dependencies at build time. Packaged
 execution does not depend on workspace symlinks or TypeScript source files.
