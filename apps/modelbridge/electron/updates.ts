@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 
 export const releasesUrl =
-  'https://api.github.com/repos/rajathnaik/Copilot-API/releases?per_page=30'
+  'https://api.github.com/repos/pmalik8/Copilot-API/releases?per_page=30'
 const tagPrefix = 'modelbridge-v'
 const maxInstallerBytes = 1024 * 1024 * 1024
 

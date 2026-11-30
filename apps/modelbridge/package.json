@@ -1,9 +1,9 @@
 {
   "name": "modelbridge-desktop",
-  "version": "0.1.7",
+  "version": "0.1.1",
   "private": true,
   "description": "A single desktop hub for local providers and remote AI sources.",
-  "author": "Rajath Naik",
+  "author": "Praveen Malik",
   "main": "out/main/index.js",
   "scripts": {
     "dev": "node ../../scripts/ensure-electron.mjs && electron-vite dev",
@@ -27,15 +27,31 @@
     "vite": "^6.3.3"
   },
   "build": {
-    "appId": "com.rajathnaik.modelbridge",
+    "appId": "com.pmalik8.modelbridge",
     "productName": "ModelBridge",
-    "electronLanguages": ["en-US"],
-    "directories": { "output": "release" },
-    "files": ["out/**/*", "assets/**/*"],
+    "electronLanguages": [
+      "en-US"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "files": [
+      "out/**/*",
+      "assets/**/*"
+    ],
     "extraFiles": [
-      { "from": "cli/modelbridge.cmd", "to": "bin/modelbridge.cmd" },
-      { "from": "../../LICENSE", "to": "LICENSE" },
-      { "from": "../../NOTICE.md", "to": "NOTICE.md" }
+      {
+        "from": "cli/modelbridge.cmd",
+        "to": "bin/modelbridge.cmd"
+      },
+      {
+        "from": "../../LICENSE",
+        "to": "LICENSE"
+      },
+      {
+        "from": "../../NOTICE.md",
+        "to": "NOTICE.md"
+      }
     ],
     "win": {
       "target": "nsis",
@@ -49,7 +65,9 @@
       "installerIcon": "assets/icon.ico",
       "uninstallerIcon": "assets/icon.ico",
       "include": "installer/prerequisites.nsh",
-      "installerLanguages": ["en_US"],
+      "installerLanguages": [
+        "en_US"
+      ],
       "deleteAppDataOnUninstall": false
     }
   }
