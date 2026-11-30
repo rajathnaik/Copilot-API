@@ -1,6 +1,7 @@
 {
   "name": "modelbridge-desktop",
   "version": "0.1.1",
+  "repository": "github:pmalik8/Copilot-API",
   "private": true,
   "description": "A single desktop hub for local providers and remote AI sources.",
   "author": "Praveen Malik",

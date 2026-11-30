@@ -1,8 +1,35 @@
 !include "LogicLib.nsh"
+!include "${__FILEDIR__}\cli-path.nsh"
+
+; An installer with a different app ID must not take over a prior app's files.
+; $R0 holds the current installer's recorded folder, or empty; $R2 is the result.
+!macro MBCheckInstallDirectory
+  StrCpy $R2 0
+  ${If} ${FileExists} "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+  ${OrIf} ${FileExists} "$INSTDIR\Uninstall ${PRODUCT_FILENAME}.exe"
+    ${If} $R0 != ""
+      GetFullPathName $R0 "$R0\${APP_EXECUTABLE_FILENAME}"
+    ${EndIf}
+    GetFullPathName $R1 "$INSTDIR\${APP_EXECUTABLE_FILENAME}"
+    ${If} $R0 == ""
+    ${OrIf} $R0 != $R1
+      StrCpy $R2 1
+    ${EndIf}
+  ${EndIf}
+!macroend
 
 ; Replaces electron-builder's default running-app check, which shells out to
 ; PowerShell/WMI without a timeout and can hang the installer at "Install".
 !macro customCheckAppRunning
+  !ifndef BUILD_UNINSTALLER
+    ReadRegStr $R0 HKCU "${INSTALL_REGISTRY_KEY}" "InstallLocation"
+    !insertmacro MBCheckInstallDirectory
+    ${If} $R2 == 1
+      MessageBox MB_OK|MB_ICONSTOP "This folder contains a different ModelBridge installation. Use its own uninstaller before reusing this folder, or choose a separate installation folder. Keep your data folder." /SD IDOK
+      SetErrorLevel 3
+      Quit
+    ${EndIf}
+  !endif
   nsProcess::_FindProcess "${APP_EXECUTABLE_FILENAME}"
   Pop $R0
   ${If} $R0 == 0
@@ -38,8 +65,6 @@
 !macro customInstallMode
   StrCpy $isForceCurrentInstall "1"
 !macroend
-
-!include "${__FILEDIR__}\cli-path.nsh"
 
 !ifndef BUILD_UNINSTALLER
 !include "MUI2.nsh"

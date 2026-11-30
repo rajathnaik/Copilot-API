@@ -8,6 +8,7 @@ import { AppState } from '../electron/state'
 import { runCli } from '../cli/run'
 import { callControl, controlKeyId } from '../electron/control'
 import type { AppStatus } from '../src/types'
+import desktop from '../package.json'
 
 test.skipIf(
   process.platform !== 'win32' || !process.env.MODELBRIDGE_TEST_ELECTRON,
@@ -85,7 +86,7 @@ test.skipIf(
       path.join(directory, 'package.json'),
       JSON.stringify({
         name: 'modelbridge-cli-test',
-        version: '0.1.7',
+        version: desktop.version,
         main: 'fixture.cjs',
       }),
     )
@@ -143,7 +144,11 @@ test.skipIf(
           }),
         ),
     }
-    const launch = { executable: electron, appPath: directory, packaged: false }
+    const launch = {
+      executable: electron,
+      appPath: directory,
+      packaged: false,
+    }
     const invoke = async (args: string[], expected = 0) => {
       output.length = 0
       errors.length = 0
@@ -164,6 +169,7 @@ test.skipIf(
         key,
         'modelbridge:status',
       )) as AppStatus
+      expect(status.version).toBe(desktop.version)
       const terminal = Bun.spawn({
         cmd: ['node', cli, '--user-data-dir', profile, 'status', '--json'],
         env,

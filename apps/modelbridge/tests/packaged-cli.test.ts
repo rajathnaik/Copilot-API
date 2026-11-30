@@ -5,6 +5,7 @@ import path from 'node:path'
 import { z } from 'zod'
 import { CredentialStore } from '@modelbridge/runtime/credentials'
 import { callControl, controlKeyId } from '../electron/control'
+import desktop from '../package.json'
 
 test.skipIf(
   process.platform !== 'win32' || !process.env.MODELBRIDGE_TEST_PACKAGED_EXE,
@@ -95,7 +96,12 @@ test.skipIf(
       expect(code, errors).toBe(0)
       expect(output).toContain('ModelBridge CLI')
       const started: unknown = JSON.parse(await invoke(['start', '--json']))
-      expect(started).toMatchObject({ sources: [], models: [], sharing: false })
+      expect(started).toMatchObject({
+        version: desktop.version,
+        sources: [],
+        models: [],
+        sharing: false,
+      })
       const credentials = CredentialStore.open(
         path.join(profile, 'credentials.json'),
       )
