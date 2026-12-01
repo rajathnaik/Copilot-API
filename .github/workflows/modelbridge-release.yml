@@ -32,6 +32,11 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           $version = (Get-Content -Raw -LiteralPath 'package.json' | ConvertFrom-Json).version
+          foreach ($manifest in 'apps/modelbridge/package.json', 'packages/runtime/package.json') {
+            if ((Get-Content -Raw -LiteralPath $manifest | ConvertFrom-Json).version -cne $version) {
+              throw "$manifest must use the root package version $version."
+            }
+          }
           if ($version -cnotmatch '\A[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?\z') {
             throw 'The package version is not supported by the ModelBridge updater.'
           }
@@ -79,7 +84,7 @@ jobs:
           if-no-files-found: error
 
   attach-assets:
-    if: github.event_name == 'release'
+    if: github.event_name == 'release' && github.repository == 'rajathnaik/Copilot-API'
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 10

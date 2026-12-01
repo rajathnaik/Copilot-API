@@ -15,6 +15,8 @@ test('one clean-slate product has matching versions and a distinct Windows ident
   )
   expect(desktop.version).toBe(workspace.version)
   expect(runtime.version).toBe(workspace.version)
+  expect(workspace.repository).toBe('github:rajathnaik/Copilot-API')
+  expect(desktop.repository).toBe('github:rajathnaik/Copilot-API')
   expect(desktop.build.appId).toBe('com.rajathnaik.modelbridge')
   expect(desktop.build.productName).toBe('ModelBridge')
   expect(desktop.build.electronLanguages).toEqual(['en-US'])
@@ -59,12 +61,14 @@ test('only published ModelBridge releases can attach validated Windows assets', 
         'runs-on': 'windows-latest',
       },
       'attach-assets': {
-        if: "github.event_name == 'release'",
+        if: "github.event_name == 'release' && github.repository == 'rajathnaik/Copilot-API'",
         needs: 'build',
         permissions: { contents: 'write' },
       },
     },
   })
+  expect(source).toContain('apps/modelbridge/package.json')
+  expect(source).toContain('packages/runtime/package.json')
   expect(source).toContain('bun install --frozen-lockfile')
   expect(source).toContain('bun run test')
   expect(source).toContain('bun run --cwd apps/modelbridge package:win')
