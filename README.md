@@ -7,25 +7,40 @@ The new desktop structure retains the original Copilot API's direct
 authentication, token exchange, forwarding and protocol translations.
 **There is no Copilot SDK integration.**
 
-**Development pre-release: 0.1.8**, the latest ModelBridge release.
+**Development pre-release: 0.1.9**, the latest ModelBridge release.
 
 I download the unsigned Windows installer from the
-[ModelBridge 0.1.8 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.8):
+[ModelBridge 0.1.9 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.9):
 
-- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.8/ModelBridge.Setup.0.1.8.exe)
-- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.8/ModelBridge.Setup.0.1.8.exe.sha256)
+- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.9/ModelBridge.Setup.0.1.9.exe)
+- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.9/ModelBridge.Setup.0.1.9.exe.sha256)
 
-I compare `Get-FileHash .\ModelBridge.Setup.0.1.8.exe -Algorithm SHA256`
+I compare `Get-FileHash .\ModelBridge.Setup.0.1.9.exe -Algorithm SHA256`
 with the downloaded checksum before running the installer. Windows may warn
 about an unknown publisher because this development build is not code-signed.
 I use the same installer on the host and client machines. If 0.1.3 or later is
-installed, I can use **Update to 0.1.8** in the app instead of reinstalling.
+installed, I can use **Update to 0.1.9** in the app instead of reinstalling.
 
 To build the unsigned Windows development installer locally, I run
 `bun run --cwd apps/modelbridge package:win`. Its output is
-`apps/modelbridge/release/ModelBridge.Setup.0.1.8.exe`. This is a test
+`apps/modelbridge/release/ModelBridge.Setup.0.1.9.exe`. This is a test
 candidate, not a verified production release; installation/upgrade/uninstall
 and the real two-machine acceptance test are still pending.
+
+## What's new in 0.1.9: one-click model refresh and stale app detection
+
+- **One-click refresh across all sources.** The **Models** tab now has a
+  **Refresh models** button (and the CLI adds `modelbridge models refresh`) that
+  re-discovers every source and summarizes how many models were added or
+  removed. Each source card also uses **Refresh models** consistently.
+- **Client-triggered host refresh.** Refreshing a remote ModelBridge host sends
+  `x-modelbridge-refresh: 1` so the host refreshes its shared upstream sources
+  (rate-limited by a 60-second cooldown, falling back to cached models if
+  upstream is momentarily unreachable) before returning `/v1/models`.
+- **Stale model-list detection for all configured apps.** OpenCode, DeepSeek
+  Harness (Web & Desktop), OpenClaw, Hermes, and Claude Code now show a
+  **Models out of date** badge, added/removed counts, and a direct
+  **Preview \<App\> update** button whenever available models change after setup.
 
 ## What's new in 0.1.8: OpenCode, DeepSeek Harness, CLI and Settings restore
 

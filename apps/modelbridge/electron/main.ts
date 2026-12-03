@@ -512,8 +512,7 @@ async function initialize(): Promise<void> {
       )
     await shell.openExternal(url)
   })
-  handle('modelbridge:refresh-source', async (input) => {
-    const id = z.string().uuid().parse(input)
+  const refreshSourceById = async (id: string) => {
     // A failed check is reported on the source itself rather than as an error.
     try {
       await sources.refresh(id)
@@ -534,6 +533,16 @@ async function initialize(): Promise<void> {
           : 'The source did not respond.',
       })
     }
+  }
+  handle('modelbridge:refresh-source', async (input) => {
+    const id = z.string().uuid().parse(input)
+    await refreshSourceById(id)
+    return snapshot()
+  })
+  handle('modelbridge:refresh-all-sources', async () => {
+    await Promise.all(
+      sources.list().map((source) => refreshSourceById(source.id)),
+    )
     return snapshot()
   })
   handle('modelbridge:codex-status', () => codex.status(sources.models()))

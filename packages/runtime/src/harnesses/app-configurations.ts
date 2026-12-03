@@ -99,6 +99,11 @@ export interface AppConfigurationStatus {
   externalEdit: boolean
   // The applied default model is no longer available.
   missingModel: boolean
+  // The configured model list or default aliases no longer match available models.
+  catalogStale: boolean
+  // Models added or removed relative to the app's configured model list.
+  catalogAdded: number
+  catalogRemoved: number
   canRestore: boolean
   model: string | null
   appliedAt: string | null
@@ -145,6 +150,8 @@ interface Definition {
   paths: KeyPath[]
   entries(model: AvailableModel, options: AppConfigureOptions): Entry[]
   model(value: unknown): string | null
+  // Extracts the model IDs written into the provider catalog, when the app stores one.
+  catalogModels?(value: unknown): string[]
   changes: string[]
 }
 
@@ -338,6 +345,15 @@ function family(
 const servable = (models: AvailableModel[], protocol: Protocol) =>
   models.filter((model) => model.protocols.includes(protocol))
 
+const catalogIdsFromList = (list: unknown): string[] =>
+  Array.isArray(list) ?
+    list.flatMap((item) =>
+      typeof item === 'string' ? [item]
+      : isRecord(item) && typeof item.id === 'string' ? [item.id]
+      : [],
+    )
+  : []
+
 function deepseekDefinition(profile: DeepSeekProfile): Definition {
   return {
     configPath: (env, home) => deepseekFiles(env, home, profile).settings,
@@ -350,6 +366,10 @@ function deepseekDefinition(profile: DeepSeekProfile): Definition {
       const model = get(value, ['agent-default-model', 'config', 'model'])
       return typeof model === 'string' ? model : null
     },
+    catalogModels: (value) =>
+      catalogIdsFromList(
+        get(value, ['llm-pi-ai', 'config', 'providers', PROVIDER, 'models']),
+      ),
     changes: [
       'Adds the ModelBridge provider to this DeepSeek Harness profile and selects the exact model ID as its default for new sessions.',
       'Keeps existing DeepSeek sign-in, other providers and other profile settings unchanged.',
@@ -448,6 +468,8 @@ const definitions: Record<ConfigurableApp, Definition> = {
       const name = get(model, ['default'])
       return typeof name === 'string' ? name : null
     },
+    catalogModels: (value) =>
+      catalogIdsFromList(get(value, ['providers', PROVIDER, 'models'])),
     changes: [
       'providers.modelbridge adds ModelBridge as a Chat Completions provider at the local gateway, listing every available model.',
       'Its api_key is this machine’s local key, which only works on 127.0.0.1. Your remote host key is never written.',
@@ -502,6 +524,10 @@ const definitions: Record<ConfigurableApp, Definition> = {
       const primary = get(model, ['primary'])
       return typeof primary === 'string' ? primary : null
     },
+    catalogModels: (value) =>
+      catalogIdsFromList(
+        get(value, ['models', 'providers', PROVIDER, 'models']),
+      ),
     changes: [
       'models.providers.modelbridge adds ModelBridge as an OpenAI-compatible provider at the local gateway, listing every available model.',
       'Its apiKey is this machine’s local key, which only works on 127.0.0.1. Your remote host key is never written.',
@@ -588,6 +614,10 @@ const definitions: Record<ConfigurableApp, Definition> = {
     model: (value) => {
       const model = get(value, ['model'])
       return typeof model === 'string' ? model : null
+    },
+    catalogModels: (value) => {
+      const configured = get(value, ['providers', PROVIDER, 'models'])
+      return isRecord(configured) ? Object.keys(configured) : []
     },
     changes: [
       'Adds an OpenCode 2.x ModelBridge provider at the local gateway and selects the exact model as the default.',
@@ -815,6 +845,9 @@ export class AppConfigurations {
         configured: false,
         externalEdit: false,
         missingModel: false,
+        catalogStale: false,
+        catalogAdded: 0,
+        catalogRemoved: 0,
         model: null,
         error: error instanceof Error ? error.message : String(error),
       }
@@ -824,18 +857,48 @@ export class AppConfigurations {
       && (app !== 'opencode'
         || definition.configPath(this.env, this.home) === configPath)
       && this.fingerprint(app, value, credential) === saved.applied.fingerprint
+    const appliedModel =
+      saved?.applied && models ?
+        models.find(
+          (model) =>
+            model.id === saved.applied?.model
+            && model.protocols.includes(appProtocols[app]),
+        )
+      : undefined
+    const missingModel = !!saved?.applied && !!models && !appliedModel
+    let catalogStale = false
+    let catalogAdded = 0
+    let catalogRemoved = 0
+    if (configured && saved?.applied && models) {
+      if (definition.catalogModels) {
+        const written = new Set(definition.catalogModels(value))
+        const expected = servable(models, appProtocols[app]).map(
+          (model) => model.id,
+        )
+        const expectedSet = new Set(expected)
+        catalogAdded = expected.filter((id) => !written.has(id)).length
+        catalogRemoved = [...written].filter(
+          (id) => !expectedSet.has(id),
+        ).length
+        catalogStale = catalogAdded > 0 || catalogRemoved > 0
+      } else if (app === 'claude-code' && appliedModel) {
+        catalogStale =
+          get(value, ['env', 'ANTHROPIC_DEFAULT_OPUS_MODEL'])
+            !== family(appliedModel, models, 'opus')
+          || get(value, ['env', 'ANTHROPIC_DEFAULT_SONNET_MODEL'])
+            !== family(appliedModel, models, 'sonnet')
+          || get(value, ['env', 'ANTHROPIC_DEFAULT_HAIKU_MODEL'])
+            !== family(appliedModel, models, 'haiku')
+      }
+    }
     return {
       ...base,
       configured,
       externalEdit: !!saved?.applied && !configured,
-      missingModel:
-        !!saved?.applied
-        && !!models
-        && !models.some(
-          (model) =>
-            model.id === saved.applied?.model
-            && model.protocols.includes(appProtocols[app]),
-        ),
+      missingModel,
+      catalogStale,
+      catalogAdded,
+      catalogRemoved,
       model: definition.model(value),
       error: null,
     }

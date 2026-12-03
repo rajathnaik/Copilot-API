@@ -21,6 +21,8 @@ import { classifyNetworkFailure } from './network-failure'
 
 export type SourceFetch = (url: string, init?: RequestInit) => Promise<Response>
 
+export const refreshHeader = 'x-modelbridge-refresh'
+
 export function normalizeBaseUrl(value: string, kind: Source['kind']): string {
   const url = new URL(value)
   const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
@@ -102,6 +104,8 @@ export async function readBoundedText(
 
 export class SourceService {
   private sources: Source[]
+  private readonly lastRefreshedAt = new Map<string, number>()
+  private readonly refreshing = new Map<string, Promise<void>>()
   readonly copilot: CopilotProvider
 
   constructor(
@@ -244,7 +248,11 @@ export class SourceService {
           (source) => source.kind === 'remote' && source.baseUrl === baseUrl,
         )
       : undefined
-    if (existing) return this.replace({ ...existing, models }, input.apiKey)
+    if (existing) {
+      const updated = await this.replace({ ...existing, models }, input.apiKey)
+      this.lastRefreshedAt.set(updated.id, Date.now())
+      return updated
+    }
     const source: Source = {
       id: randomUUID(),
       label: input.label,
@@ -262,6 +270,7 @@ export class SourceService {
       throw error
     }
     this.sources = next
+    this.lastRefreshedAt.set(source.id, Date.now())
     return structuredClone(source)
   }
 
@@ -303,10 +312,12 @@ export class SourceService {
       existing.models[0].protocol,
       input.apiKey ?? this.credentials.get(existing.id),
     )
-    return this.replace(
+    const updated = await this.replace(
       { ...existing, label: input.label, baseUrl, models },
       input.apiKey,
     )
+    this.lastRefreshedAt.set(updated.id, Date.now())
+    return updated
   }
 
   async remove(id: string): Promise<void> {
@@ -315,6 +326,8 @@ export class SourceService {
       throw new Error('The selected source does not exist.')
     this.persist(next)
     this.sources = next
+    this.lastRefreshedAt.delete(id)
+    this.refreshing.delete(id)
     this.copilot.forget(id)
     await this.credentials.remove(id)
   }
@@ -353,11 +366,14 @@ export class SourceService {
     baseUrl: string,
     protocol: SourceInput['protocol'],
     apiKey: string,
+    options?: { refresh?: boolean },
   ): Promise<Source['models']> {
+    const headers = sourceHeaders({ kind }, protocol, apiKey)
+    if (kind === 'remote' && options?.refresh) headers.set(refreshHeader, '1')
     let response: Response
     try {
       response = await this.fetcher(`${baseUrl}/models`, {
-        headers: sourceHeaders({ kind }, protocol, apiKey),
+        headers,
         redirect: 'error',
         signal: AbortSignal.timeout(30_000),
       })
@@ -452,6 +468,7 @@ export class SourceService {
         throw error
       }
       this.sources = next
+      this.lastRefreshedAt.set(existing.id, Date.now())
       this.copilot.forget(existing.id)
       return structuredClone(updated)
     }
@@ -471,6 +488,7 @@ export class SourceService {
       throw error
     }
     this.sources.push(source)
+    this.lastRefreshedAt.set(source.id, Date.now())
     return structuredClone(source)
   }
 
@@ -528,35 +546,61 @@ export class SourceService {
   }
 
   async refresh(id: string): Promise<void> {
+    const active = this.refreshing.get(id)
+    if (active) return active
     const existing = this.sources.find((source) => source.id === id)
     if (!existing) throw new Error('The selected source does not exist.')
-    let replacement: Source
-    if (existing.kind === 'copilot') {
-      replacement = sourceSchema.parse({
-        ...existing,
-        ...(await this.copilot.refresh(id)),
-      })
-    } else {
-      replacement = {
-        ...existing,
-        models: await this.discover(
-          existing.kind,
-          existing.baseUrl,
-          existing.models[0].protocol,
-          this.credentials.get(id),
-        ),
-      }
-    }
-    const next = this.sources.map((source) =>
-      source.id === id ?
-        {
-          ...source,
-          models: replacement.models,
-          baseUrl: replacement.baseUrl,
+    const task = (async () => {
+      let replacement: Source
+      if (existing.kind === 'copilot') {
+        replacement = sourceSchema.parse({
+          ...existing,
+          ...(await this.copilot.refresh(id)),
+        })
+      } else {
+        replacement = {
+          ...existing,
+          models: await this.discover(
+            existing.kind,
+            existing.baseUrl,
+            existing.models[0].protocol,
+            this.credentials.get(id),
+            { refresh: existing.kind === 'remote' },
+          ),
         }
-      : source,
+      }
+      if (!this.sources.some((source) => source.id === id)) return
+      const next = this.sources.map((source) =>
+        source.id === id ?
+          {
+            ...source,
+            models: replacement.models,
+            baseUrl: replacement.baseUrl,
+          }
+        : source,
+      )
+      this.persist(next)
+      this.sources = next
+      this.lastRefreshedAt.set(id, Date.now())
+    })().finally(() => {
+      if (this.refreshing.get(id) === task) this.refreshing.delete(id)
+    })
+    this.refreshing.set(id, task)
+    return task
+  }
+
+  // Refreshes exposed sources whose catalog is older than minIntervalMs,
+  // ignoring individual upstream failures so /v1/models can still serve cached data.
+  async refreshIfStale(
+    sharedOnly: boolean,
+    minIntervalMs = 60_000,
+  ): Promise<void> {
+    const now = Date.now()
+    const targets = this.sources.filter(
+      (source) =>
+        (!sharedOnly || source.shared)
+        && now - (this.lastRefreshedAt.get(source.id) ?? 0) >= minIntervalMs,
     )
-    this.persist(next)
-    this.sources = next
+    await Promise.allSettled(targets.map((source) => this.refresh(source.id)))
   }
 }

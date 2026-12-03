@@ -40,6 +40,8 @@ const api: ModelBridgeAPI = {
   cancelCopilotLogin: () => ipcRenderer.invoke('modelbridge:copilot-cancel'),
   refreshSource: (sourceId) =>
     ipcRenderer.invoke('modelbridge:refresh-source', sourceId),
+  refreshAllSources: () =>
+    ipcRenderer.invoke('modelbridge:refresh-all-sources'),
   codexStatus: () => ipcRenderer.invoke('modelbridge:codex-status'),
   discoverCodex: () => ipcRenderer.invoke('modelbridge:codex-discover'),
   selectCodex: () => ipcRenderer.invoke('modelbridge:codex-select'),
