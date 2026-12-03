@@ -109,6 +109,12 @@ export const commands: Command[] = [
     run: async (context) =>
       statusFields(await context.call('modelbridge:status'), 'models'),
   },
+  action(
+    'models refresh',
+    'models refresh',
+    'Refresh models across every configured source.',
+    'modelbridge:refresh-all-sources',
+  ),
   {
     name: 'sources list',
     usage: 'sources list',

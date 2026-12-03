@@ -27,6 +27,7 @@ const sample = {
 const examples: Record<string, string[]> = {
   status: [],
   models: [],
+  'models refresh': [],
   'sources list': [],
   'sources add': ['--file', 'source.json', '--key-env', 'TEST_KEY'],
   'sources edit': ['--file', 'changes.json'],

@@ -256,7 +256,7 @@ export function SourceCard({
               void run(() => window.modelbridge.refreshSource(source.id))
             }
           >
-            {source.kind === 'copilot' ? 'Refresh models' : 'Check connection'}
+            Refresh models
           </button>
           <button
             disabled={busy}

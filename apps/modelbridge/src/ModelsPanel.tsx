@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { Role } from '@modelbridge/runtime/contracts'
 import type { AppStatus } from './types'
 import { plural } from './format'
@@ -5,6 +6,27 @@ import { sharedModelIds, type Run } from './shared'
 import { SourceCard, useCodexModel } from './SourceCard'
 import { SourceSharing } from './SourceSharing'
 import { WebSearchModel } from './WebSearchModel'
+
+function refreshSummary(
+  beforeIds: Set<string>,
+  after: AppStatus,
+  host: boolean,
+): string {
+  const afterIds = new Set(after.models.map((model) => model.id))
+  const added = [...afterIds].filter((id) => !beforeIds.has(id)).length
+  const removed = [...beforeIds].filter((id) => !afterIds.has(id)).length
+  const failed = after.sources.filter(
+    (source) => after.sourceHealth[source.id]?.ok === false,
+  ).length
+  const parts: string[] = []
+  if (added > 0) parts.push(`${added} added`)
+  if (removed > 0) parts.push(`${removed} removed`)
+  if (parts.length > 0)
+    return `Models refreshed: ${parts.join(', ')}.${failed > 0 ? ` ${plural(failed, 'source')} unreachable.` : ''}`
+  if (failed > 0)
+    return `Could not reach ${plural(failed, 'source')}. Check ${host ? 'Sources above' : 'the Hosts tab'} for details.`
+  return `Models are up to date (${plural(afterIds.size, 'model')}).`
+}
 
 export function ModelsPanel({
   status,
@@ -19,9 +41,23 @@ export function ModelsPanel({
   run: Run
   onSetUp: () => void
 }) {
+  const [refreshNote, setRefreshNote] = useState('')
   const shared = sharedModelIds(status)
   const host = role === 'host'
   const codexModel = useCodexModel(status)
+  const refreshAll = () => {
+    const beforeIds = new Set(status.models.map((model) => model.id))
+    let nextStatus: AppStatus | null = null
+    setRefreshNote('')
+    void run(async () => {
+      const result = await window.modelbridge.refreshAllSources()
+      if (result.ok) nextStatus = result.value
+      return result
+    }).then((ok) => {
+      if (ok && nextStatus)
+        setRefreshNote(refreshSummary(beforeIds, nextStatus, host))
+    })
+  }
   return (
     <>
       <section>
@@ -103,44 +139,59 @@ export function ModelsPanel({
           </div>
         }
       </section>
-      {!!status.models.length && (
+      {!!status.sources.length && (
         <section>
-          <h2>Models</h2>
-          <div className="table">
-            <table>
-              <thead>
-                <tr>
-                  <th>Model</th>
-                  <th>Source</th>
-                  <th>Native protocol</th>
-                  {host && <th>Remote client access</th>}
-                  <th>Qualified model ID</th>
-                </tr>
-              </thead>
-              <tbody>
-                {status.models.map((model) => (
-                  <tr key={model.id}>
-                    <td>{model.name}</td>
-                    <td>{model.sourceLabel}</td>
-                    <td>
-                      {(
-                        model.upstreamProtocol
-                        && model.upstreamProtocol !== model.protocol
-                      ) ?
-                        `${model.protocol} via ${model.upstreamProtocol}`
-                      : model.protocol}
-                    </td>
-                    {host && (
-                      <td>{shared.has(model.id) ? 'Shared' : 'Private'}</td>
-                    )}
-                    <td>
-                      <code>{model.id}</code>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="section-head">
+            <h2>Models</h2>
+            <button className="primary" disabled={busy} onClick={refreshAll}>
+              {busy ? 'Refreshing…' : 'Refresh models'}
+            </button>
           </div>
+          {refreshNote && (
+            <p className="notice" role="status">
+              {refreshNote}
+            </p>
+          )}
+          {!status.models.length ?
+            <p className="muted">
+              No models are available from your current sources yet.
+            </p>
+          : <div className="table">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Model</th>
+                    <th>Source</th>
+                    <th>Native protocol</th>
+                    {host && <th>Remote client access</th>}
+                    <th>Qualified model ID</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {status.models.map((model) => (
+                    <tr key={model.id}>
+                      <td>{model.name}</td>
+                      <td>{model.sourceLabel}</td>
+                      <td>
+                        {(
+                          model.upstreamProtocol
+                          && model.upstreamProtocol !== model.protocol
+                        ) ?
+                          `${model.protocol} via ${model.upstreamProtocol}`
+                        : model.protocol}
+                      </td>
+                      {host && (
+                        <td>{shared.has(model.id) ? 'Shared' : 'Private'}</td>
+                      )}
+                      <td>
+                        <code>{model.id}</code>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          }
         </section>
       )}
     </>

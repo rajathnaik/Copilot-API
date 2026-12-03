@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test'
-import { SourceService } from '../src/sources/source-service'
+import { SourceService, refreshHeader } from '../src/sources/source-service'
+import { createGateway } from '../src/routing/gateway'
 import type { Credentials, Source } from '../src/contracts'
 
 function credentials(): Credentials & { values: Map<string, string> } {
@@ -296,4 +297,115 @@ test('discovery failures name the transport cause instead of a generic failure',
     await expect(added).rejects.toThrow(message)
     await expect(added).rejects.toMatchObject({ cause: failure })
   }
+})
+
+test('refreshing a remote host asks it to refresh upstream models, respects cooldown, and tolerates upstream errors', async () => {
+  const hostVault = credentials()
+  const hostId = '00000000-0000-4000-8000-000000000010'
+  await hostVault.set(hostId, 'upstream-key')
+  let upstreamModels = ['gpt-old', 'gpt-keep']
+  let upstreamFetches = 0
+  let failUpstream = false
+  const hostSources = new SourceService(
+    [
+      {
+        id: hostId,
+        label: 'Upstream API',
+        kind: 'api',
+        baseUrl: 'https://upstream.example.test/v1',
+        shared: true,
+        models: [
+          { id: 'gpt-old', name: 'GPT Old', protocol: 'responses' },
+          { id: 'gpt-keep', name: 'GPT Keep', protocol: 'responses' },
+        ],
+      },
+    ],
+    hostVault,
+    () => {},
+    async (url, init) => {
+      upstreamFetches++
+      // Third-party API sources must never receive the ModelBridge refresh header.
+      expect(new Headers(init?.headers).get(refreshHeader)).toBeNull()
+      expect(url).toBe('https://upstream.example.test/v1/models')
+      if (failUpstream) return new Response('unavailable', { status: 503 })
+      return Response.json({
+        data: upstreamModels.map((id) => ({ id })),
+      })
+    },
+  )
+  const hostGateway = createGateway(
+    hostSources,
+    'host-remote-key',
+    true,
+    undefined,
+    {
+      refreshCooldownMs: 60_000,
+    },
+  )
+
+  const clientHeaders: Array<string | null> = []
+  const clientSources = new SourceService(
+    [],
+    credentials(),
+    () => {},
+    async (url, init) => {
+      clientHeaders.push(new Headers(init?.headers).get(refreshHeader))
+      const parsed = new URL(url)
+      return hostGateway.request(`${parsed.pathname}${parsed.search}`, {
+        method: init?.method ?? 'GET',
+        headers: init?.headers,
+      })
+    },
+  )
+
+  // Initial add discovers cached models without forcing an upstream refresh.
+  const linked = await clientSources.add(
+    remote('https://host.devtunnels.ms', 'host-remote-key', 'Main host'),
+  )
+  expect(clientHeaders).toEqual([null])
+  expect(upstreamFetches).toBe(0)
+  expect(linked.models.map((m) => m.id)).toEqual([
+    `${hostId}/gpt-old`,
+    `${hostId}/gpt-keep`,
+  ])
+
+  // Upstream releases a new model and retires an old one.
+  upstreamModels = ['gpt-keep', 'gpt-new']
+  await clientSources.refresh(linked.id)
+  expect(clientHeaders.at(-1)).toBe('1')
+  expect(upstreamFetches).toBe(1)
+  expect(clientSources.list()[0]?.models.map((m) => m.id)).toEqual([
+    `${hostId}/gpt-keep`,
+    `${hostId}/gpt-new`,
+  ])
+
+  // An immediate second refresh stays within the host cooldown window.
+  upstreamModels = ['gpt-keep', 'gpt-new', 'gpt-too-soon']
+  await clientSources.refresh(linked.id)
+  expect(upstreamFetches).toBe(1)
+  expect(clientSources.list()[0]?.models.map((m) => m.id)).toEqual([
+    `${hostId}/gpt-keep`,
+    `${hostId}/gpt-new`,
+  ])
+
+  // Query-param refresh with zero cooldown triggers immediately, and transient
+  // upstream errors still serve the last known good catalog.
+  const zeroCooldownGateway = createGateway(
+    hostSources,
+    'host-remote-key',
+    true,
+    undefined,
+    { refreshCooldownMs: 0 },
+  )
+  failUpstream = true
+  const resilient = await zeroCooldownGateway.request('/v1/models?refresh=1', {
+    headers: { Authorization: 'Bearer host-remote-key' },
+  })
+  expect(resilient.status).toBe(200)
+  expect(upstreamFetches).toBe(2)
+  const payload = (await resilient.json()) as { data: Array<{ id: string }> }
+  expect(payload.data.map((m) => m.id)).toEqual([
+    `${hostId}/gpt-keep`,
+    `${hostId}/gpt-new`,
+  ])
 })

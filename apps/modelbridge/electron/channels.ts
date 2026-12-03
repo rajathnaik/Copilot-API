@@ -6,6 +6,7 @@ export const channels = [
   'modelbridge:copilot-cancel',
   'modelbridge:open-login',
   'modelbridge:refresh-source',
+  'modelbridge:refresh-all-sources',
   'modelbridge:codex-status',
   'modelbridge:codex-discover',
   'modelbridge:codex-select',

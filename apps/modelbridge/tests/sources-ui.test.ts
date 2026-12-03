@@ -108,6 +108,7 @@ test.skipIf(
       let status = initial
       const calls = []
       let revisionPreviews = 0
+      let appPreviews = 0
       const success = value => ({ ok: true, value })
       const withSources = sources => ({...status, sources,
         models: status.models.filter(model => sources.some(source => model.sourceId === source.id))})
@@ -128,6 +129,52 @@ test.skipIf(
         status = {...status, sourceHealth:{...status.sourceHealth,
           [id]:{ok:false,checkedAt:'2026-11-02T10:05:00.000Z',message:'Source discovery returned HTTP 401. Check its credentials and availability.'}}}
         return success(status)
+      })
+      ipcMain.handle('modelbridge:refresh-all-sources', () => {
+        calls.push(['refresh-all'])
+        status = {
+          ...status,
+          models: [
+            ...status.models,
+            {
+              id: first + '/gpt-new',
+              name: 'GPT New',
+              sourceId: first,
+              sourceLabel: 'Remote Copilot host',
+              protocol: 'chat-completions',
+              protocols: ['responses', 'chat-completions'],
+            },
+          ],
+        }
+        return success(status)
+      })
+      ipcMain.handle('modelbridge:app-config-status', (_event, app) => success({
+        app,
+        configPath:'synthetic-opencode.jsonc',
+        exists:true,
+        configured: app === 'opencode',
+        externalEdit:false,
+        missingModel:false,
+        catalogStale: app === 'opencode',
+        catalogAdded: app === 'opencode' ? 1 : 0,
+        catalogRemoved: app === 'opencode' ? 1 : 0,
+        canRestore: app === 'opencode',
+        model: app === 'opencode' ? 'modelbridge/' + first + '/gpt-new' : null,
+        appliedAt:'2026-11-02T10:00:00.000Z',
+        error:null,
+      }))
+      ipcMain.handle('modelbridge:app-config-preview', (_event, input) => {
+        appPreviews++
+        return success({
+          id:'00000000-0000-4000-8000-0000000000c3',
+          app:input.app,
+          action:'configure',
+          configPath:'synthetic-opencode.jsonc',
+          before:'{}',
+          after:'{"model":"x"}',
+          changes:['Updated provider models'],
+          warnings:[],
+        })
       })
       ipcMain.handle('modelbridge:update-source', (_event, input) => {
         calls.push(['update', input])
@@ -177,7 +224,7 @@ test.skipIf(
         if ((await text(card(second))).includes('Used by Codex')) throw new Error('Codex badge on the wrong host')
         await capture('sources-duplicates')
 
-        await click(card(second), 'Check connection')
+        await click(card(second), 'Refresh models')
         await wait(card(second) + '.innerText.includes("Unreachable") && ' + card(second) + '.innerText.includes("HTTP 401")')
 
         await click(card(second), 'Edit')
@@ -214,11 +261,22 @@ test.skipIf(
         await click(panel, 'Cancel')
         await wait('!' + panel + '.querySelector("form")')
 
+        await read('document.querySelector("#tab-sources").click()')
+        await click('document.querySelector("#panel-sources")', 'Refresh models')
+        await wait('document.querySelector("#panel-sources .notice")?.innerText.includes("1 added")')
+        if (!calls.some(call => call[0] === 'refresh-all')) throw new Error('Models tab refresh did not call refresh-all-sources')
+
         await read('document.querySelector("#tab-apps").click()')
         await wait('document.querySelector("#panel-apps .codex-update")?.innerText.includes("out of date")')
         await click('document.querySelector("#panel-apps .codex-update")', 'Preview Codex update')
         await wait('!!document.querySelector("#panel-apps .preview")')
         if (revisionPreviews !== 1) throw new Error('Codex update did not preview the active revision')
+
+        await read('(() => { const select = document.querySelector("#panel-apps .app-picker select"); const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, "value").set; setter.call(select, "opencode"); select.dispatchEvent(new Event("change", {bubbles:true})) })()')
+        await wait('document.querySelector("#panel-apps .app-catalog-update")?.innerText.includes("1 added, 1 removed")')
+        await click('document.querySelector("#panel-apps .app-catalog-update")', 'Preview OpenCode update')
+        await wait('!!document.querySelector("#panel-apps .preview")')
+        if (appPreviews !== 1) throw new Error('Stale OpenCode banner did not open preview')
         process.stdout.write('MODELBRIDGE_SOURCES_UI_OK\\n', () => app.quit())
       }).catch(error => { console.error(error.stack || error.message); app.exit(1) })
     `,

@@ -186,6 +186,15 @@ function ConnectionDetails({
   )
 }
 
+function catalogChangeSummary(name: string, state: AppConfigurationStatus) {
+  const parts: string[] = []
+  if (state.catalogAdded > 0) parts.push(`${state.catalogAdded} added`)
+  if (state.catalogRemoved > 0) parts.push(`${state.catalogRemoved} removed`)
+  if (parts.length > 0)
+    return `Available models changed since ${name} was configured (${parts.join(', ')}). Preview and apply to update its model list.`
+  return `Available models changed since ${name} was configured, so its default model aliases are out of date. Preview and apply to update its settings.`
+}
+
 function HarnessSetup({
   app,
   info,
@@ -239,6 +248,8 @@ function HarnessSetup({
     )
   const label =
     state?.error ? 'Unreadable'
+    : state?.missingModel ? 'Model unavailable'
+    : state?.configured && state.catalogStale ? 'Models out of date'
     : state?.configured ? 'Uses ModelBridge'
     : state?.externalEdit ? 'Changed outside ModelBridge'
     : state?.exists ? 'Not set up'
@@ -255,8 +266,14 @@ function HarnessSetup({
         Settings file: <code>{state?.configPath ?? 'Inspecting…'}</code>{' '}
         <span
           className={`badge ${
-            state?.configured ? 'ok'
-            : state?.error || state?.externalEdit ? 'near'
+            (
+              state?.error
+              || state?.missingModel
+              || state?.externalEdit
+              || state?.catalogStale
+            ) ?
+              'near'
+            : state?.configured ? 'ok'
             : ''
           }`}
         >
@@ -269,12 +286,31 @@ function HarnessSetup({
           overwrites a file it cannot read.
         </div>
       )}
-      {state?.missingModel && (
+      {state?.missingModel ?
         <div className="notice warn" role="status">
           The default model ModelBridge set is no longer available. Choose
           another model and apply again.
         </div>
-      )}
+      : state?.configured && state.catalogStale ?
+        <div className="notice warn app-catalog-update" role="status">
+          {catalogChangeSummary(info.name, state)}
+          <div className="actions">
+            <button
+              className="primary"
+              disabled={busy || !selected}
+              onClick={() => {
+                setDone('')
+                void run(
+                  () => window.modelbridge.previewAppConfig(app, selected),
+                  setPreview,
+                )
+              }}
+            >
+              Preview {info.name} update
+            </button>
+          </div>
+        </div>
+      : null}
       {state?.externalEdit && (
         <div className="notice warn" role="status">
           ModelBridge’s settings were changed outside the app. Apply again to

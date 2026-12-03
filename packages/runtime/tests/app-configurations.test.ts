@@ -490,3 +490,97 @@ test.each([...configurableApps])(
     expect(restarted.canRestore(app)).toBe(false)
   },
 )
+
+test.each([
+  'hermes',
+  'openclaw',
+  'opencode',
+  'deepseek',
+  'deepseek-desktop',
+] as const)(
+  '%s reports stale catalog counts when models are added or retired, and clears after re-applying',
+  async (app) => {
+    const { configurations } = fixture()
+    const initial = models.slice(0, 3)
+    const preview = configurations.preview(app, {
+      modelId: initial[0].id,
+      models: initial,
+      origin,
+      key,
+    })
+    await configurations.apply(preview.id)
+    expect(configurations.status(app, initial)).toMatchObject({
+      configured: true,
+      missingModel: false,
+      catalogStale: false,
+      catalogAdded: 0,
+      catalogRemoved: 0,
+    })
+
+    // Keep default model, retire one model, and add two new models.
+    const changed = [
+      initial[0],
+      initial[1],
+      model('claude-sonnet-5.0'),
+      model('gpt-5.2'),
+    ]
+    expect(configurations.status(app, changed)).toMatchObject({
+      configured: true,
+      missingModel: false,
+      catalogStale: true,
+      catalogAdded: 2,
+      catalogRemoved: 1,
+    })
+
+    const update = configurations.preview(app, {
+      modelId: initial[0].id,
+      models: changed,
+      origin,
+      key,
+    })
+    await configurations.apply(update.id)
+    expect(configurations.status(app, changed)).toMatchObject({
+      configured: true,
+      missingModel: false,
+      catalogStale: false,
+      catalogAdded: 0,
+      catalogRemoved: 0,
+    })
+  },
+)
+
+test('Claude Code reports stale aliases when a newer family model is discovered', async () => {
+  const { configurations } = fixture()
+  const preview = configurations.preview('claude-code', {
+    modelId: models[0].id,
+    models,
+    origin,
+    key,
+  })
+  await configurations.apply(preview.id)
+  expect(configurations.status('claude-code', models)).toMatchObject({
+    configured: true,
+    catalogStale: false,
+    catalogAdded: 0,
+    catalogRemoved: 0,
+  })
+
+  const expanded = [...models, model('claude-opus-5.0')]
+  expect(configurations.status('claude-code', expanded)).toMatchObject({
+    configured: true,
+    missingModel: false,
+    catalogStale: true,
+  })
+
+  await configurations.apply(
+    configurations.preview('claude-code', {
+      modelId: models[0].id,
+      models: expanded,
+      origin,
+      key,
+    }).id,
+  )
+  expect(configurations.status('claude-code', expanded).catalogStale).toBe(
+    false,
+  )
+})

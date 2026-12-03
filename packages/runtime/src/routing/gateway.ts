@@ -31,6 +31,7 @@ import {
 import { createCodexCatalog } from '../harnesses/codex-catalog'
 import {
   SourceService,
+  refreshHeader,
   sourceHeaders,
   readBoundedText,
 } from '../sources/source-service'
@@ -52,6 +53,8 @@ export interface UsageRecorder {
 export interface GatewayOptions {
   // Name this machine reports to remote ModelBridge hosts.
   clientName?: () => string | undefined
+  // Minimum interval between client-triggered upstream catalog refreshes.
+  refreshCooldownMs?: number
 }
 
 export const clientHeader = 'x-modelbridge-client'
@@ -174,8 +177,13 @@ export function createGateway(
   app.get('/health', (context) =>
     context.json({ product: 'ModelBridge', status: 'ready' }),
   )
-  app.get('/v1/models', (context) =>
-    context.json({
+  app.get('/v1/models', async (context) => {
+    if (
+      context.req.header(refreshHeader) === '1'
+      || context.req.query('refresh') === '1'
+    )
+      await sources.refreshIfStale(sharedOnly, options.refreshCooldownMs)
+    return context.json({
       object: 'list',
       data: sources.models(sharedOnly).map((model) => ({
         id: model.id,
@@ -191,8 +199,8 @@ export function createGateway(
           ...modelCapabilities(model),
         },
       })),
-    }),
-  )
+    })
+  })
   app.get('/v1/codex/models', (context) => {
     const catalog = createCodexCatalog(sources.models(sharedOnly))
     if (!catalog.models.length)

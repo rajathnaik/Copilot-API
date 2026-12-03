@@ -146,6 +146,7 @@ export interface ModelBridgeAPI {
   loginCopilot(label: string, shared: boolean): Promise<Result<AppStatus>>
   cancelCopilotLogin(): Promise<Result<AppStatus>>
   refreshSource(sourceId: string): Promise<Result<AppStatus>>
+  refreshAllSources(): Promise<Result<AppStatus>>
   codexStatus(): Promise<Result<CodexConfigurationStatus>>
   discoverCodex(): Promise<
     Result<{ installations: CodexInstallation[]; warnings: string[] }>
