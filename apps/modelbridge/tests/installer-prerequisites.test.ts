@@ -29,6 +29,11 @@ OutFile "${executable}"
 RequestExecutionLevel user
 AutoCloseWindow true
 !include "MUI2.nsh"
+!macro ModelBridgeReadDevTunnelEnvironment
+  StrCpy $MBPaths $MBOriginalPath
+  StrCpy $MBUserCliRoot ""
+  StrCpy $MBMachineCliRoot ""
+!macroend
 !macro ModelBridgeDetectDevTunnel
   FileOpen $2 "${probes}" a
   FileSeek $2 0 END
@@ -183,7 +188,14 @@ if ('${action}' -eq 'client') {
       const cliDirectory = path.join(directory, 'CLI with spaces')
       fs.mkdirSync(cliDirectory)
       const cli = path.join(cliDirectory, 'devtunnel.exe')
-      const env = { ...process.env, PATH: `"${cliDirectory}"` }
+      const env = {
+        ...Object.fromEntries(
+          Object.entries(process.env).filter(
+            ([name]) => name.toUpperCase() !== 'PATH',
+          ),
+        ),
+        PATH: `"${cliDirectory}"`,
+      }
       await compile(
         source.replace(
           /!macro ModelBridgeDetectDevTunnel[\s\S]*?!macroend/u,
@@ -235,7 +247,7 @@ SectionEnd
 )
 
 test.skipIf(process.platform !== 'win32' || !process.env.MODELBRIDGE_TEST_NSIS)(
-  'PATH scanning terminates when the last entry has no trailing semicolon and still finds a CLI there',
+  'PATH scanning terminates and the installer refuses another product’s install folder',
   async () => {
     const compiler = process.env.MODELBRIDGE_TEST_NSIS
     if (!compiler) throw new Error('Set MODELBRIDGE_TEST_NSIS to makensis.exe.')
@@ -246,6 +258,17 @@ test.skipIf(process.platform !== 'win32' || !process.env.MODELBRIDGE_TEST_NSIS)(
       const cliDirectory = path.join(directory, 'CLI with spaces')
       fs.mkdirSync(cliDirectory)
       fs.writeFileSync(path.join(cliDirectory, 'devtunnel.exe'), 'fixture')
+      const current = path.join(directory, 'ModelBridge current')
+      const previous = path.join(directory, 'ModelBridge previous')
+      const oldApp = path.join(previous, 'ModelBridge.exe')
+      fs.mkdirSync(current)
+      fs.mkdirSync(previous)
+      fs.writeFileSync(path.join(current, 'ModelBridge.exe'), 'current app')
+      fs.writeFileSync(oldApp, 'previous app')
+      fs.writeFileSync(
+        path.join(previous, 'Uninstall ModelBridge.exe'),
+        'previous uninstaller',
+      )
       const executable = path.join(directory, 'scan.exe')
       const result = path.join(directory, 'result')
       const cases = [
@@ -254,6 +277,12 @@ test.skipIf(process.platform !== 'win32' || !process.env.MODELBRIDGE_TEST_NSIS)(
         `;C:\\missing-a;;${cliDirectory}`,
         cliDirectory,
         ';;;',
+      ]
+      const ownership = [
+        [directory, ''],
+        [current, current],
+        [previous, ''],
+        [previous, current],
       ]
       const script = path.join(directory, 'scan.nsi')
       fs.writeFileSync(
@@ -264,6 +293,8 @@ Name "PATH scan fixture"
 OutFile "${executable}"
 RequestExecutionLevel user
 SilentInstall silent
+!define APP_EXECUTABLE_FILENAME "ModelBridge.exe"
+!define PRODUCT_FILENAME "ModelBridge"
 !include "MUI2.nsh"
 !include "${include}"
 !insertmacro MUI_PAGE_INSTFILES
@@ -276,6 +307,14 @@ ${cases
   StrCpy $MBPaths '${value}'
   Call MBSearchPathList
   FileWrite $9 "[$MBCli]$\\r$\\n"`,
+  )
+  .join('\n')}
+${ownership
+  .map(
+    ([target, registered]) => `  StrCpy $INSTDIR "${target}"
+  StrCpy $R0 "${registered}"
+  !insertmacro MBCheckInstallDirectory
+  FileWrite $9 "[$R2]$\\r$\\n"`,
   )
   .join('\n')}
   FileClose $9
@@ -307,7 +346,12 @@ SectionEnd
         found,
         found,
         '[]',
+        '[0]',
+        '[0]',
+        '[1]',
+        '[1]',
       ])
+      expect(fs.readFileSync(oldApp, 'utf8')).toBe('previous app')
     } finally {
       fs.rmSync(directory, { recursive: true, force: true })
     }

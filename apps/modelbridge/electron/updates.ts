@@ -3,8 +3,9 @@ import path from 'node:path'
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 
-export const releasesUrl =
-  'https://api.github.com/repos/rajathnaik/Copilot-API/releases?per_page=30'
+const releaseRepository = 'rajathnaik/Copilot-API'
+export const releasesUrl = `https://api.github.com/repos/${releaseRepository}/releases?per_page=30`
+const releaseRoot = `https://github.com/${releaseRepository}/releases`
 const tagPrefix = 'modelbridge-v'
 const maxInstallerBytes = 1024 * 1024 * 1024
 
@@ -97,23 +98,32 @@ export function selectUpdate(
 ): AvailableUpdate | null {
   let best: AvailableUpdate | null = null
   for (const release of releasesSchema.parse(releases)) {
-    if (release.draft || !release.tag_name.startsWith(tagPrefix)) continue
-    const version = release.tag_name.slice(tagPrefix.length)
+    const tag = release.tag_name
+    if (release.draft || !tag.startsWith(tagPrefix)) continue
+    const version = tag.slice(tagPrefix.length)
     if (!versionPattern.test(version)) continue
     if (compareVersions(version, current) <= 0) continue
     if (best && compareVersions(version, best.version) <= 0) continue
     const name = `ModelBridge.Setup.${version}.exe`
-    const installer = release.assets.find((asset) => asset.name === name)
-    const checksum = release.assets.find(
-      (asset) => asset.name === `${name}.sha256`,
-    )
+    const pageUrl = `${releaseRoot}/tag/${tag}`
+    if (release.html_url !== pageUrl) continue
+    const assetUrl = (file: string) => `${releaseRoot}/download/${tag}/${file}`
+    const findAsset = (file: string) =>
+      release.assets.find(
+        (asset) =>
+          asset.name === file
+          && asset.browser_download_url === assetUrl(file)
+          && asset.size > 0,
+      )
+    const installer = findAsset(name)
+    const checksum = findAsset(`${name}.sha256`)
     if (!installer || !checksum) continue
     best = {
       version,
-      tag: release.tag_name,
+      tag,
       prerelease: release.prerelease,
       publishedAt: release.published_at,
-      pageUrl: release.html_url,
+      pageUrl,
       installerUrl: installer.browser_download_url,
       checksumUrl: checksum.browser_download_url,
       size: installer.size,
