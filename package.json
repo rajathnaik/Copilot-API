@@ -1,6 +1,6 @@
 {
   "name": "modelbridge-workspace",
-  "version": "0.1.7",
+  "version": "0.1.8",
   "repository": "github:rajathnaik/Copilot-API",
   "private": true,
   "type": "module",

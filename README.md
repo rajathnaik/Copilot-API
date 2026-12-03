@@ -7,25 +7,47 @@ The new desktop structure retains the original Copilot API's direct
 authentication, token exchange, forwarding and protocol translations.
 **There is no Copilot SDK integration.**
 
-**Development pre-release: 0.1.7**, the latest ModelBridge release.
+**Development pre-release: 0.1.8**, the latest ModelBridge release.
 
 I download the unsigned Windows installer from the
-[ModelBridge 0.1.7 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.7):
+[ModelBridge 0.1.8 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.8):
 
-- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.7/ModelBridge.Setup.0.1.7.exe)
-- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.7/ModelBridge.Setup.0.1.7.exe.sha256)
+- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.8/ModelBridge.Setup.0.1.8.exe)
+- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.8/ModelBridge.Setup.0.1.8.exe.sha256)
 
-I compare `Get-FileHash .\ModelBridge.Setup.0.1.7.exe -Algorithm SHA256`
+I compare `Get-FileHash .\ModelBridge.Setup.0.1.8.exe -Algorithm SHA256`
 with the downloaded checksum before running the installer. Windows may warn
 about an unknown publisher because this development build is not code-signed.
 I use the same installer on the host and client machines. If 0.1.3 or later is
-installed, I can use **Update to 0.1.7** in the app instead of reinstalling.
+installed, I can use **Update to 0.1.8** in the app instead of reinstalling.
 
 To build the unsigned Windows development installer locally, I run
 `bun run --cwd apps/modelbridge package:win`. Its output is
-`apps/modelbridge/release/ModelBridge.Setup.0.1.7.exe`. This is a test
+`apps/modelbridge/release/ModelBridge.Setup.0.1.8.exe`. This is a test
 candidate, not a verified production release; installation/upgrade/uninstall
 and the real two-machine acceptance test are still pending.
+
+## What's new in 0.1.8: OpenCode, DeepSeek Harness, CLI and Settings restore
+
+- **OpenCode 2.x setup.** In **Apps**, I can preview, apply, and restore a
+  `modelbridge` provider in `opencode.jsonc` or `opencode.json` while keeping
+  JSONC comments, other providers, and native sign-ins intact.
+- **DeepSeek Harness setup (Web & Desktop).** In **Apps**, I can configure
+  either the Web (`dsh web`) or Desktop profile's `cordis.patch.yml` and
+  `.credentials.yaml` with source-qualified Chat Completions models and
+  preview/restore support.
+- **ModelBridge CLI (`modelbridge`).** The desktop app now ships a CLI backed
+  by a separate local control channel and `bin\modelbridge.cmd` registered on
+  my user `PATH` by the Windows installer, supporting headless `start`/`serve`,
+  `status`, `models`, `sources`, `apps`, `request`, and `stop`.
+- **Restore app settings UI.** Under **Settings → Restore app settings**, I
+  can preview and restore backups for any configured app even when no models
+  are loaded or the host is offline.
+- **Updater, installer, and CI release hardening.** The in-app updater now
+  verifies exact `rajathnaik/Copilot-API` release and asset URLs, the Windows
+  installer refuses to overwrite an install folder owned by a different app ID,
+  and the new **ModelBridge Windows Release** workflow builds, smoke-tests,
+  checksums, and attaches Windows release assets automatically.
 
 ## What's new in 0.1.7: tunnel reconnect and clearer connection errors
 
