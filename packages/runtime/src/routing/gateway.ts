@@ -38,6 +38,7 @@ import {
 import { meteredFetch, type UpstreamUsage } from '../usage/usage-meter'
 import { withStreamTimeouts } from '../sources/stream-timeouts'
 import { classifyNetworkFailure } from '../sources/network-failure'
+import { defaultSseKeepaliveMs, withSseKeepalive } from './sse-lines'
 import { stabilizeResponseItemIds } from './stable-item-ids'
 import {
   unnamedClientLabel,
@@ -55,6 +56,8 @@ export interface GatewayOptions {
   clientName?: () => string | undefined
   // Minimum interval between client-triggered upstream catalog refreshes.
   refreshCooldownMs?: number
+  // Interval between SSE keepalive comments on quiet streams. Set <= 0 to disable.
+  sseKeepaliveMs?: number
 }
 
 export const clientHeader = 'x-modelbridge-client'
@@ -403,6 +406,7 @@ export function createGateway(
             )
           : new Response(text, { status: response.status, headers })
       }
+      const keepaliveMs = options.sseKeepaliveMs ?? defaultSseKeepaliveMs
       const streaming =
         !!response.body
         && (response.headers.get('content-type') ?? '').includes(
@@ -412,11 +416,21 @@ export function createGateway(
         streaming && response.body && upstreamProtocol === 'responses' ?
           stabilizeResponseItemIds(response.body)
         : response.body
-      if (mode !== 'hub')
+      if (mode !== 'hub') {
+        if (streaming && output) {
+          headers.set('cache-control', 'no-cache')
+          headers.set('x-accel-buffering', 'no')
+          return new Response(withSseKeepalive(output, keepaliveMs), {
+            status: response.status,
+            headers,
+          })
+        }
         return new Response(output, { status: response.status, headers })
+      }
       if (streaming && output) {
         headers.set('content-type', 'text/event-stream')
         headers.set('cache-control', 'no-cache')
+        headers.set('x-accel-buffering', 'no')
         const frames =
           protocol === 'messages' ?
             responsesStreamToMessages(output, requestedModel)
@@ -425,7 +439,10 @@ export function createGateway(
               requestedModel,
               record(body.stream_options)?.include_usage === true,
             )
-        return new Response(sseResponseBody(frames), { status: 200, headers })
+        return new Response(
+          withSseKeepalive(sseResponseBody(frames), keepaliveMs),
+          { status: 200, headers },
+        )
       }
       let result: Record<string, unknown> | undefined
       try {

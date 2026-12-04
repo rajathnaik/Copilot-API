@@ -1,5 +1,7 @@
 import { expect, test } from 'bun:test'
 import { createGateway, SourceService } from '../src/runtime'
+import { responseEvents } from '../src/adapters/json'
+import { withSseKeepalive } from '../src/routing/sse-lines'
 import { readBoundedText } from '../src/sources/source-service'
 import { withStreamTimeouts } from '../src/sources/stream-timeouts'
 
@@ -212,4 +214,118 @@ test('gateway enforces the 8 MiB request limit and streams a result before the u
   )
   stream.close()
   expect((await reader.read()).done).toBe(true)
+})
+
+test('SSE keepalive emits comments during silent pauses without splitting partial events', async () => {
+  const encoder = new TextEncoder()
+  const decoder = new TextDecoder()
+
+  // Stalls before the first event and between complete events, while also
+  // pausing mid-line to confirm keepalives wait for an event boundary.
+  const quiet = new ReadableStream<Uint8Array>({
+    async start(controller) {
+      await sleep(55)
+      controller.enqueue(encoder.encode('data: {"type":"one"}\n\n'))
+      await sleep(55)
+      controller.enqueue(encoder.encode('data: {"type":'))
+      await sleep(55)
+      controller.enqueue(encoder.encode('"two"}\n\n'))
+      controller.close()
+    },
+  })
+  const output = await new Response(withSseKeepalive(quiet, 20)).text()
+  expect(output).toContain(': keepalive\n\n')
+  expect(output).toContain('data: {"type":"two"}\n\n')
+  expect(output).not.toContain('{"type":: keepalive')
+
+  const parsed: Array<Record<string, unknown>> = []
+  for await (const event of responseEvents(
+    new Response(output).body as ReadableStream<Uint8Array>,
+  )) {
+    parsed.push(event)
+  }
+  expect(parsed).toEqual([{ type: 'one' }, { type: 'two' }])
+
+  // Cancelling while waiting for a slow upstream cancels the upstream cleanly.
+  let cancelled = false
+  const stalled = withSseKeepalive(
+    new ReadableStream<Uint8Array>({
+      pull: () => new Promise(() => {}),
+      cancel: () => {
+        cancelled = true
+      },
+    }),
+    15,
+  )
+  const reader = stalled.getReader()
+  expect(decoder.decode((await reader.read()).value)).toBe(': keepalive\n\n')
+  await reader.cancel('client left')
+  expect(cancelled).toBe(true)
+})
+
+test('gateway keeps quiet SSE streams alive and disables proxy buffering', async () => {
+  const encoder = new TextEncoder()
+  const sources = new SourceService(
+    [],
+    { get: () => 'synthetic-key', set: () => {}, remove: () => {} },
+    () => {},
+    (url) => {
+      if (url.endsWith('/models'))
+        return Promise.resolve(Response.json({ data: [{ id: 'slow-model' }] }))
+      return Promise.resolve(
+        new Response(
+          new ReadableStream<Uint8Array>({
+            async start(controller) {
+              await sleep(60)
+              controller.enqueue(
+                encoder.encode(
+                  'event: response.completed\ndata: {"type":"response.completed","response":{"id":"resp_1","status":"completed","output":[]}}\n\n',
+                ),
+              )
+              controller.close()
+            },
+          }),
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+      )
+    },
+  )
+  await sources.add({
+    label: 'Slow',
+    kind: 'api',
+    baseUrl: 'https://provider.example/v1',
+    protocol: 'responses',
+    apiKey: 'synthetic-key',
+    shared: false,
+  })
+  const gateway = createGateway(sources, 'local', false, undefined, {
+    sseKeepaliveMs: 20,
+  })
+  const response = await gateway.request('/v1/responses', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer local' },
+    body: JSON.stringify({ model: sources.models()[0].id, stream: true }),
+  })
+  expect(response.status).toBe(200)
+  expect(response.headers.get('cache-control')).toBe('no-cache')
+  expect(response.headers.get('x-accel-buffering')).toBe('no')
+  const text = await response.text()
+  expect(text).toContain(': keepalive\n\n')
+  expect(text).toContain('"type":"response.completed"')
+
+  const hub = await gateway.request('/v1/chat/completions', {
+    method: 'POST',
+    headers: { Authorization: 'Bearer local' },
+    body: JSON.stringify({
+      model: sources.models()[0].id,
+      messages: [{ role: 'user', content: 'hi' }],
+      stream: true,
+    }),
+  })
+  expect(hub.status).toBe(200)
+  expect(hub.headers.get('cache-control')).toBe('no-cache')
+  expect(hub.headers.get('x-accel-buffering')).toBe('no')
+  const hubText = await hub.text()
+  expect(hubText).toContain(': keepalive\n\n')
+  expect(hubText).toContain('data: [DONE]')
 })

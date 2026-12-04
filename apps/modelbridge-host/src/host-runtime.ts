@@ -148,6 +148,7 @@ async function listenGateway(
           { fetch: gateway.fetch, hostname: '127.0.0.1', port },
           (address) => resolve({ server, port: address.port }),
         )
+        if ('requestTimeout' in server) server.requestTimeout = 0
         server.once('error', reject)
       },
     )

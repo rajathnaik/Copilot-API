@@ -1185,6 +1185,12 @@ function eventStream(iterator: AsyncGenerator<ResponseStreamEvent>) {
         await iterator.return(undefined)
       },
     }),
-    { headers: { 'Content-Type': 'text/event-stream' } },
+    {
+      headers: {
+        'Content-Type': 'text/event-stream',
+        'Cache-Control': 'no-cache',
+        'X-Accel-Buffering': 'no',
+      },
+    },
   )
 }
