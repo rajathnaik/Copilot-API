@@ -27,6 +27,28 @@ To build the unsigned Windows development installer locally, I run
 candidate, not a verified production release; installation/upgrade/uninstall
 and the real two-machine acceptance test are still pending.
 
+## ModelBridge Host (compact background edition)
+
+When I only want a host machine to share its GitHub Copilot subscription over
+Microsoft Dev Tunnels—without Electron, Chromium, or any client/app
+configuration—I use **ModelBridge Host** (`apps/modelbridge-host`), a single
+portable Windows executable (`ModelBridgeHost.exe`).
+
+- **Single-purpose sharing.** It signs in to GitHub Copilot and Microsoft Dev
+  Tunnels, serves all discovered Copilot models over `/v1/models`,
+  `/v1/responses`, `/v1/chat/completions`, and `/v1/messages`, and protects the
+  endpoint with a single Bearer API key that can be rotated live without
+  restarting the tunnel.
+- **Background-first with system tray.** It runs in the Windows system tray
+  with a compact status/setup window (Copy URL, Copy Key, Copy Both, live key
+  rotation, Start with Windows, auto-resume sharing on boot/wake, tunnel
+  reconnect watchdog, and basic usage/premium limits).
+- **Isolated state & port.** It stores its data separately in
+  `%APPDATA%\ModelBridgeHost` and listens on port `4323` by default so it can
+  coexist cleanly with the full ModelBridge desktop app.
+- **Dev & build commands.** I run `bun run dev:host` during development and
+  `bun run build:host` to produce `apps/modelbridge-host/release/ModelBridgeHost.exe`.
+
 ## What's new in 0.1.9: one-click model refresh and stale app detection
 
 - **One-click refresh across all sources.** The **Models** tab now has a

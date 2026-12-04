@@ -1,0 +1,17 @@
+{
+  "name": "@modelbridge/host",
+  "version": "0.1.9",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "bun run src/main.ts",
+    "build": "node scripts/build.mjs",
+    "lint": "eslint --cache .",
+    "typecheck": "tsc --noEmit",
+    "test": "bun test ./tests"
+  },
+  "dependencies": {
+    "@modelbridge/runtime": "workspace:*",
+    "zod": "^4.1.11"
+  }
+}

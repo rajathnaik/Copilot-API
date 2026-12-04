@@ -16,6 +16,13 @@
   `HKCU\Software\ModelBridge\DataDir` and in `data-location.txt` beside the
   exe; the packaged app reads only the file at startup, and `--user-data-dir`
   overrides both.
+- `apps/modelbridge-host/` owns the compact, single-purpose Windows background
+  host (`ModelBridgeHost.exe`) that shares a GitHub Copilot subscription over
+  Microsoft Dev Tunnels with Bearer API key authentication and no Electron or
+  client/app configuration. It uses an isolated data folder
+  (`%APPDATA%\ModelBridgeHost`) and default gateway port `4323`, and shares
+  host runtime helpers (`diagnostics`, `devtunnel-process`, `tunnel-watchdog`)
+  via `@modelbridge/runtime/host`.
 - `packages/runtime/` owns source/model contracts, routing, authenticated
   gateways, credential abstractions and Dev Tunnels provisioning. It must
   not import Electron or application source.

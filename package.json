@@ -4,16 +4,18 @@
   "repository": "github:rajathnaik/Copilot-API",
   "private": true,
   "type": "module",
-  "workspaces": ["apps/modelbridge", "packages/runtime"],
+  "workspaces": ["apps/modelbridge", "apps/modelbridge-host", "packages/runtime"],
   "scripts": {
     "dev": "bun run --cwd apps/modelbridge dev",
+    "dev:host": "bun run --cwd apps/modelbridge-host dev",
     "cli": "node apps/modelbridge/out/main/cli.js",
     "build": "bun run --cwd apps/modelbridge build",
+    "build:host": "bun run --cwd apps/modelbridge-host build",
     "lint": "eslint --cache .",
-    "lint:all": "bun run lint && bun run --cwd packages/runtime lint && bun run --cwd apps/modelbridge lint",
+    "lint:all": "bun run lint && bun run --cwd packages/runtime lint && bun run --cwd apps/modelbridge lint && bun run --cwd apps/modelbridge-host lint",
     "typecheck": "tsc --noEmit",
-    "typecheck:all": "bun run typecheck && bun run --cwd packages/runtime typecheck && bun run --cwd apps/modelbridge typecheck",
-    "test": "bun test ./tests && bun run --cwd packages/runtime test && bun run --cwd apps/modelbridge test",
+    "typecheck:all": "bun run typecheck && bun run --cwd packages/runtime typecheck && bun run --cwd apps/modelbridge typecheck && bun run --cwd apps/modelbridge-host typecheck",
+    "test": "bun test ./tests && bun run --cwd packages/runtime test && bun run --cwd apps/modelbridge test && bun run --cwd apps/modelbridge-host test",
     "prepare": "simple-git-hooks"
   },
   "simple-git-hooks": {
@@ -22,7 +24,8 @@
   "lint-staged": {
     "*": "bun run lint --fix",
     "packages/runtime/**/*": "eslint --config packages/runtime/eslint.config.mjs --cache --fix",
-    "apps/modelbridge/**/*": "eslint --config apps/modelbridge/eslint.config.mjs --cache --fix"
+    "apps/modelbridge/**/*": "eslint --config apps/modelbridge/eslint.config.mjs --cache --fix",
+    "apps/modelbridge-host/**/*": "eslint --config apps/modelbridge-host/eslint.config.mjs --cache --fix"
   },
   "trustedDependencies": ["electron"],
   "devDependencies": {

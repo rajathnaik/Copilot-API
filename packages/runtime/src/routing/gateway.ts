@@ -151,19 +151,22 @@ const endpoints: Record<Protocol, string> = {
 
 export function createGateway(
   sources: SourceService,
-  key: string,
+  key: string | (() => string),
   sharedOnly = false,
   usage?: UsageRecorder,
   options: GatewayOptions = {},
 ) {
-  if (!key.trim()) throw new Error('A gateway access key is required.')
+  const resolveKey = () => (typeof key === 'function' ? key() : key)
+  if (!resolveKey().trim()) throw new Error('A gateway access key is required.')
   const app = new Hono()
   app.use('*', async (context, next) => {
+    const activeKey = resolveKey()
     if (
-      !authorized(
+      !activeKey.trim()
+      || !authorized(
         context.req.header('authorization'),
         context.req.header('x-api-key'),
-        key,
+        activeKey,
       )
     )
       return fail(
