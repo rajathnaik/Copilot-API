@@ -32,7 +32,7 @@ import {
 } from './startup'
 import { HostStateStore } from './state'
 
-export const hostVersion = '0.1.9'
+export const hostVersion = '0.1.10'
 
 export type HostStateSummary =
   | 'sharing'
