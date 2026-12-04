@@ -372,6 +372,27 @@ test('metered upstream requests attribute timing, failures and cancellation', as
   )
   await dropped.body?.cancel()
   expect(reports.pop()).toMatchObject({ outcome: 'cancelled' })
+
+  const abortedMidStream = await meteredFetch(
+    () =>
+      Promise.resolve(
+        new Response(
+          new ReadableStream({
+            pull(controller) {
+              controller.error(new Error('aborted by client'))
+            },
+          }),
+          { headers: { 'content-type': 'text/event-stream' } },
+        ),
+      ),
+    'https://upstream.example',
+    {},
+    report,
+    request,
+    now,
+  )
+  await expect(abortedMidStream.text()).rejects.toThrow('aborted by client')
+  expect(reports.pop()).toMatchObject({ status: 200, outcome: 'cancelled' })
   await expect(
     meteredFetch(
       () => Promise.reject(new Error('aborted')),

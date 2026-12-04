@@ -24,6 +24,7 @@ jobs:
       - run: bun run typecheck:all
       - run: bun run test
       - run: bun run build
+      - run: bun run build:host
       - name: Verify isolated native profiles, sharing and app settings restore
         shell: pwsh
         run: |

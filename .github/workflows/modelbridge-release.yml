@@ -19,6 +19,7 @@ jobs:
     timeout-minutes: 30
     outputs:
       installer: ${{ steps.version.outputs.installer }}
+      host: ${{ steps.version.outputs.host }}
       artifact-id: ${{ steps.artifact.outputs.artifact-id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -32,7 +33,7 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           $version = (Get-Content -Raw -LiteralPath 'package.json' | ConvertFrom-Json).version
-          foreach ($manifest in 'apps/modelbridge/package.json', 'packages/runtime/package.json') {
+          foreach ($manifest in 'apps/modelbridge/package.json', 'apps/modelbridge-host/package.json', 'packages/runtime/package.json') {
             if ((Get-Content -Raw -LiteralPath $manifest | ConvertFrom-Json).version -cne $version) {
               throw "$manifest must use the root package version $version."
             }
@@ -44,6 +45,7 @@ jobs:
             throw "Release tag must be modelbridge-v$version to match the package version."
           }
           "installer=ModelBridge.Setup.$version.exe" >> $env:GITHUB_OUTPUT
+          "host=ModelBridgeHost.$version.exe" >> $env:GITHUB_OUTPUT
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: "22.18.0"
@@ -58,20 +60,26 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
         run: bun run --cwd apps/modelbridge package:win
+      - name: Build ModelBridge Host portable executable
+        run: bun run build:host
       - name: Smoke-test packaged desktop and CLI
         working-directory: apps/modelbridge
         shell: pwsh
         run: |
           $env:MODELBRIDGE_TEST_PACKAGED_EXE = (Get-Item -LiteralPath 'release/win-unpacked/ModelBridge.exe').FullName
           bun test ./tests/packaged-profile.test.ts ./tests/packaged-cli.test.ts
-      - name: Generate SHA-256 checksum
+      - name: Generate SHA-256 checksums
         shell: pwsh
         env:
           INSTALLER: ${{ steps.version.outputs.installer }}
+          HOST_EXE: ${{ steps.version.outputs.host }}
         run: |
-          $file = (Get-Item -LiteralPath "apps/modelbridge/release/$env:INSTALLER").FullName
-          $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
-          [IO.File]::WriteAllText("$file.sha256", "$hash  $env:INSTALLER`n")
+          Copy-Item -LiteralPath 'apps/modelbridge-host/release/ModelBridgeHost.exe' -Destination "apps/modelbridge/release/$env:HOST_EXE" -Force
+          foreach ($name in $env:INSTALLER, $env:HOST_EXE) {
+            $file = (Get-Item -LiteralPath "apps/modelbridge/release/$name").FullName
+            $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+            [IO.File]::WriteAllText("$file.sha256", "$hash  $name`n")
+          }
       - name: Save tested release files
         id: artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -80,6 +88,8 @@ jobs:
           path: |
             apps/modelbridge/release/${{ steps.version.outputs.installer }}
             apps/modelbridge/release/${{ steps.version.outputs.installer }}.sha256
+            apps/modelbridge/release/${{ steps.version.outputs.host }}
+            apps/modelbridge/release/${{ steps.version.outputs.host }}.sha256
           compression-level: 0
           if-no-files-found: error
 
@@ -95,7 +105,7 @@ jobs:
         with:
           artifact-ids: ${{ needs.build.outputs.artifact-id }}
           path: release-assets
-      - name: Attach installer and checksum
+      - name: Attach installer, host executable, and checksums
         working-directory: release-assets
         shell: bash
         env:
@@ -103,8 +113,10 @@ jobs:
           RELEASE_TAG: ${{ github.event.release.tag_name }}
           RELEASE_ID: ${{ github.event.release.id }}
           INSTALLER: ${{ needs.build.outputs.installer }}
+          HOST_EXE: ${{ needs.build.outputs.host }}
         run: |
           sha256sum --check "$INSTALLER.sha256"
+          sha256sum --check "$HOST_EXE.sha256"
           release="$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID")"
           jq -e --arg tag "$RELEASE_TAG" '.tag_name == $tag and .draft == false' <<< "$release" > /dev/null
           tagged_commit="$(gh api "repos/$GITHUB_REPOSITORY/commits/$RELEASE_TAG" --jq .sha)"
@@ -113,11 +125,13 @@ jobs:
             exit 1
           fi
 
-          files=("$INSTALLER.sha256" "$INSTALLER")
-          if jq -e --arg exe "$INSTALLER" --arg sum "$INSTALLER.sha256" \
+          files=("$INSTALLER.sha256" "$INSTALLER" "$HOST_EXE.sha256" "$HOST_EXE")
+          if jq -e --arg exe "$INSTALLER" --arg sum "$INSTALLER.sha256" --arg host "$HOST_EXE" --arg hostSum "$HOST_EXE.sha256" \
             'any(.assets[]; .name == $exe and .state == "uploaded")
-             and any(.assets[]; .name == $sum and .state == "uploaded")' <<< "$release" > /dev/null; then
-            echo "Both assets are already attached. Leaving the release unchanged."
+             and any(.assets[]; .name == $sum and .state == "uploaded")
+             and any(.assets[]; .name == $host and .state == "uploaded")
+             and any(.assets[]; .name == $hostSum and .state == "uploaded")' <<< "$release" > /dev/null; then
+            echo "All release assets are already attached. Leaving the release unchanged."
             exit 0
           fi
           if jq -e '.immutable == true' <<< "$release" > /dev/null; then

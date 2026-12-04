@@ -4,16 +4,22 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import workspace from '../package.json'
 import desktop from '../apps/modelbridge/package.json'
+import host from '../apps/modelbridge-host/package.json'
 import runtime from '../packages/runtime/package.json'
 
 const root = fileURLToPath(new URL('..', import.meta.url))
 
 test('one clean-slate product has matching versions and a distinct Windows identity', () => {
-  expect(workspace.workspaces).toEqual(['apps/modelbridge', 'packages/runtime'])
+  expect(workspace.workspaces).toEqual([
+    'apps/modelbridge',
+    'apps/modelbridge-host',
+    'packages/runtime',
+  ])
   expect(fs.readFileSync(path.join(root, '.gitattributes'), 'utf8')).toContain(
     '* text=auto eol=lf',
   )
   expect(desktop.version).toBe(workspace.version)
+  expect(host.version).toBe(workspace.version)
   expect(runtime.version).toBe(workspace.version)
   expect(workspace.repository).toBe('github:rajathnaik/Copilot-API')
   expect(desktop.repository).toBe('github:rajathnaik/Copilot-API')

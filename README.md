@@ -7,25 +7,67 @@ The new desktop structure retains the original Copilot API's direct
 authentication, token exchange, forwarding and protocol translations.
 **There is no Copilot SDK integration.**
 
-**Development pre-release: 0.1.9**, the latest ModelBridge release.
+**Development pre-release: 0.1.10**, the latest ModelBridge release.
 
-I download the unsigned Windows installer from the
-[ModelBridge 0.1.9 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.9):
+I download the unsigned Windows downloads from the
+[ModelBridge 0.1.10 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.10):
 
-- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.9/ModelBridge.Setup.0.1.9.exe)
-- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.9/ModelBridge.Setup.0.1.9.exe.sha256)
+- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.10/ModelBridge.Setup.0.1.10.exe)
+- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.10/ModelBridge.Setup.0.1.10.exe.sha256)
+- [ModelBridge Host portable EXE](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.10/ModelBridgeHost.0.1.10.exe)
+- [ModelBridge Host SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.10/ModelBridgeHost.0.1.10.exe.sha256)
 
-I compare `Get-FileHash .\ModelBridge.Setup.0.1.9.exe -Algorithm SHA256`
+I compare `Get-FileHash .\ModelBridge.Setup.0.1.10.exe -Algorithm SHA256`
 with the downloaded checksum before running the installer. Windows may warn
 about an unknown publisher because this development build is not code-signed.
-I use the same installer on the host and client machines. If 0.1.3 or later is
-installed, I can use **Update to 0.1.9** in the app instead of reinstalling.
+I use the same installer on the host and client machines, or run the portable
+`ModelBridgeHost.0.1.10.exe` on a host-only machine. If 0.1.3 or later is
+installed, I can use **Update to 0.1.10** in the app instead of reinstalling.
 
 To build the unsigned Windows development installer locally, I run
 `bun run --cwd apps/modelbridge package:win`. Its output is
-`apps/modelbridge/release/ModelBridge.Setup.0.1.9.exe`. This is a test
+`apps/modelbridge/release/ModelBridge.Setup.0.1.10.exe`. This is a test
 candidate, not a verified production release; installation/upgrade/uninstall
 and the real two-machine acceptance test are still pending.
+
+## What's new in 0.1.10: ModelBridge Host & SSE keepalive stability
+
+- **Compact ModelBridge Host (`ModelBridgeHost.exe`).** I added a standalone
+  tray-first host app (`apps/modelbridge-host`) dedicated to sharing a GitHub
+  Copilot subscription over Microsoft Dev Tunnels—no Electron/Chromium, no
+  client app configuration, isolated state (`%APPDATA%\ModelBridgeHost`), and
+  port `4323` by default.
+- **SSE keepalives for long thinking pauses.** The gateway now injects
+  frame-boundary-safe `: keepalive` SSE comments every 15 seconds on quiet
+  streams and sends `Cache-Control: no-cache` and `X-Accel-Buffering: no`,
+  preventing Microsoft Dev Tunnels' ~100s idle timeout from dropping long
+  `claude-opus-5.5` and `gemini-4-neon` turns mid-stream.
+- **No 5-minute HTTP cutoff & accurate abort telemetry.** Both the ModelBridge
+  desktop gateway and ModelBridge Host now set `server.requestTimeout = 0` so
+  long agent turns are not cut off locally after 5 minutes, and mid-stream
+  client disconnects are recorded as `cancelled` instead of `failed`.
+
+## ModelBridge Host (compact background edition)
+
+When I only want a host machine to share its GitHub Copilot subscription over
+Microsoft Dev Tunnels—without Electron, Chromium, or any client/app
+configuration—I use **ModelBridge Host** (`apps/modelbridge-host`), a single
+portable Windows executable (`ModelBridgeHost.exe`).
+
+- **Single-purpose sharing.** It signs in to GitHub Copilot and Microsoft Dev
+  Tunnels, serves all discovered Copilot models over `/v1/models`,
+  `/v1/responses`, `/v1/chat/completions`, and `/v1/messages`, and protects the
+  endpoint with a single Bearer API key that can be rotated live without
+  restarting the tunnel.
+- **Background-first with system tray.** It runs in the Windows system tray
+  with a compact status/setup window (Copy URL, Copy Key, Copy Both, live key
+  rotation, Start with Windows, auto-resume sharing on boot/wake, tunnel
+  reconnect watchdog, and basic usage/premium limits).
+- **Isolated state & port.** It stores its data separately in
+  `%APPDATA%\ModelBridgeHost` and listens on port `4323` by default so it can
+  coexist cleanly with the full ModelBridge desktop app.
+- **Dev & build commands.** I run `bun run dev:host` during development and
+  `bun run build:host` to produce `apps/modelbridge-host/release/ModelBridgeHost.exe`.
 
 ## What's new in 0.1.9: one-click model refresh and stale app detection
 

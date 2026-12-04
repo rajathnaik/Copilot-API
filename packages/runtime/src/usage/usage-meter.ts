@@ -300,7 +300,8 @@ export async function meteredFetch(
     throw error
   }
   // A translator may stop reading after the final event; that is a completed
-  // request when usage arrived, and a failure only when nothing did.
+  // request when usage arrived, and a failure only when nothing did. A read
+  // failure triggered after the client already disconnected is a cancellation.
   return meterResponse(response, (usage, outcome) =>
     report(
       entry(
@@ -309,6 +310,7 @@ export async function meteredFetch(
           usage.reported ?
             'completed'
           : 'failed'
+        : outcome === 'failed' && request.client.aborted ? 'cancelled'
         : outcome,
         usage,
       ),
