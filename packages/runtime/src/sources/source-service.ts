@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { CopilotProvider } from '../providers/copilot'
+import { codexFullContextSlug } from '../harnesses/codex-catalog'
 import {
   sourceInputSchema,
   sourceSchema,
@@ -225,6 +226,14 @@ export class SourceService {
     for (const source of this.sources) {
       const model = this.availableModels(source, sharedOnly).find(
         (candidate) => `${source.id}/${candidate.id}` === id,
+      )
+      if (model) return { source, model }
+    }
+    for (const source of this.sources) {
+      const model = this.availableModels(source, sharedOnly).find(
+        (candidate) =>
+          codexFullContextSlug(`${source.id}/${candidate.id}`, candidate)
+          === id,
       )
       if (model) return { source, model }
     }

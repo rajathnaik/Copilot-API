@@ -10,7 +10,11 @@ export interface ResponsesPayload {
   input?: string | Array<ResponseInputItem>
   text?: ResponsesTextConfig | null
   tools?: Array<Tool> | null
-  tool_choice?: ToolChoiceOptions | ToolChoiceFunction | ToolChoiceCustom
+  tool_choice?:
+    | ToolChoiceOptions
+    | ToolChoiceFunction
+    | ToolChoiceCustom
+    | ToolChoiceToolSearch
   temperature?: number | null
   top_p?: number | null
   max_output_tokens?: number | null
@@ -60,6 +64,10 @@ export interface ToolChoiceFunction {
 export interface ToolChoiceCustom {
   name: string
   type: 'custom'
+}
+
+export interface ToolChoiceToolSearch {
+  type: 'tool_search'
 }
 
 export type Tool =

@@ -68,7 +68,7 @@ test('Codex catalog advertises native instructions and discovered model capabili
     shell_type: 'unified_exec',
     apply_patch_tool_type: 'freeform',
     web_search_tool_type: 'text',
-    supports_search_tool: false,
+    supports_search_tool: true,
     supports_parallel_tool_calls: true,
     context_window: 400_000,
     max_context_window: 400_000,
@@ -77,6 +77,7 @@ test('Codex catalog advertises native instructions and discovered model capabili
     truncation_policy: { mode: 'tokens', limit: 10_000 },
   })
   expect(serial).toMatchObject({
+    supports_search_tool: true,
     supports_parallel_tool_calls: false,
     supports_reasoning_summaries: false,
     default_reasoning_summary: 'none',
@@ -86,6 +87,7 @@ test('Codex catalog advertises native instructions and discovered model capabili
   expect(plain).toMatchObject({
     input_modalities: ['text'],
     apply_patch_tool_type: null,
+    supports_search_tool: false,
     supports_parallel_tool_calls: false,
     shell_type: 'disabled',
   })

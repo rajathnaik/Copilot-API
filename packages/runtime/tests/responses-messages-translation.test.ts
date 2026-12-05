@@ -6,6 +6,10 @@ import type {
   ResponsesPayload,
   ResponseStreamEvent,
 } from '../src/providers/copilot-compatibility/responses'
+import {
+  translateToAnthropic,
+  translateToOpenAI,
+} from '../src/providers/copilot-compatibility/chat-translation'
 import { prepareNativeResponsesInput } from '../src/providers/copilot-compatibility/cross-model-history'
 import { requestContext } from '../src/providers/copilot-compatibility/context'
 import {
@@ -15,7 +19,6 @@ import {
   encodeMessagesCompaction,
   MESSAGES_COMPACTION_PREFIX,
   MESSAGES_TOOL_CALL_TIPS,
-  ResponsesMessagesTranslationError,
   translateAnthropicToResponses,
   translateResponsesToMessages,
 } from '../src/providers/copilot-compatibility/messages-translation'
@@ -1254,26 +1257,13 @@ describe('Responses Lite to Messages translation', () => {
     ])
   })
 
-  test('does not support Responses tool search mode', () => {
-    expect(() =>
-      translate({
-        input: [
-          {
-            type: 'tool_search_output',
-            call_id: 'search-1',
-            tools: [{ type: 'function', name: 'hidden', parameters: null }],
-          },
-          { role: 'user', content: 'Continue', type: 'message' },
-        ],
-      }),
-    ).toThrow(ResponsesMessagesTranslationError)
-
+  test('rejects server-side tool_search and unsupported tools', () => {
     expect(() =>
       translate({
         input: 'hello',
-        tools: [{ type: 'tool_search', execution: 'client' }],
+        tools: [{ type: 'tool_search', execution: 'server' }],
       }),
-    ).toThrow("does not support tool 'tool_search'")
+    ).toThrow("does not support 'server' tool_search execution")
 
     expect(() =>
       translate({
@@ -1281,6 +1271,410 @@ describe('Responses Lite to Messages translation', () => {
         tools: [{ type: 'apply_patch', name: 'apply_patch' }],
       }),
     ).toThrow("does not support tool 'apply_patch'")
+  })
+
+  test('supports client-side tool_search and defer_loading across Messages and Chat Completions', async () => {
+    // Turn 1: deferred tools are omitted from the request; client tool_search is registered.
+    const turn1 = translate({
+      input: 'Find the GitHub PR list tool',
+      tools: [
+        {
+          type: 'function',
+          name: 'exec_command',
+          description: 'Run shell',
+          parameters: {
+            type: 'object',
+            properties: { cmd: { type: 'string' } },
+          },
+        },
+        {
+          type: 'function',
+          name: 'github_list_prs',
+          description: 'List PRs',
+          defer_loading: true,
+          parameters: {
+            type: 'object',
+            properties: { repo: { type: 'string' } },
+          },
+        },
+        {
+          type: 'namespace',
+          name: 'mcp__github',
+          description: 'GitHub MCP',
+          tools: [
+            {
+              type: 'function',
+              name: 'get_issue',
+              description: 'Get an issue',
+              defer_loading: true,
+              parameters: {
+                type: 'object',
+                properties: { number: { type: 'number' } },
+              },
+            },
+          ],
+        },
+        {
+          type: 'tool_search',
+          execution: 'client',
+          description: 'Search deferred tools',
+          parameters: {
+            type: 'object',
+            properties: {
+              query: { type: 'string' },
+              limit: { type: 'number' },
+            },
+            required: ['query'],
+          },
+        },
+      ],
+      tool_choice: { type: 'tool_search' },
+    })
+
+    const turn1Tools = turn1.messagesPayload.tools ?? []
+    expect(turn1Tools.map((tool) => tool.name)).toEqual([
+      'exec_command',
+      'tool_search',
+    ])
+    expect(turn1.messagesPayload.tool_choice).toEqual({
+      type: 'tool',
+      name: 'tool_search',
+    })
+
+    // Non-streaming Anthropic tool_use -> Responses tool_search_call with parsed object arguments.
+    const anthropicTurn1: AnthropicResponse = {
+      id: 'msg_ts1',
+      type: 'message',
+      role: 'assistant',
+      model: 'claude-sonnet-4.6',
+      stop_reason: 'tool_use',
+      stop_sequence: null,
+      content: [
+        {
+          type: 'tool_use',
+          id: 'call_ts1',
+          name: 'tool_search',
+          input: { query: 'github issue', limit: 5 },
+        },
+      ],
+      usage: { input_tokens: 100, output_tokens: 20 },
+    }
+    const responsesTurn1 = translateAnthropicToResponses(anthropicTurn1, turn1)
+    expect(responsesTurn1.output).toEqual([
+      {
+        id: expect.stringMatching(/^tsc_/) as unknown as string,
+        type: 'tool_search_call',
+        call_id: 'call_ts1',
+        execution: 'client',
+        status: 'completed',
+        arguments: { query: 'github issue', limit: 5 },
+      },
+    ])
+
+    // Chat Completions adapter also round-trips tool_search transparently via Messages.
+    const openAiPayload = translateToOpenAI(turn1.messagesPayload)
+    expect(openAiPayload.tools?.map((t) => t.function.name)).toEqual([
+      'exec_command',
+      'tool_search',
+    ])
+    expect(openAiPayload.tool_choice).toEqual({
+      type: 'function',
+      function: { name: 'tool_search' },
+    })
+    const backToAnthropic = translateToAnthropic({
+      id: 'chatcmpl_ts1',
+      object: 'chat.completion',
+      created: 1,
+      model: 'gemini-4-neon',
+      choices: [
+        {
+          index: 0,
+          finish_reason: 'tool_calls',
+          logprobs: null,
+          message: {
+            role: 'assistant',
+            content: null,
+            tool_calls: [
+              {
+                id: 'call_ts1',
+                type: 'function',
+                function: {
+                  name: 'tool_search',
+                  arguments: '{"query":"github issue","limit":5}',
+                },
+              },
+            ],
+          },
+        },
+      ],
+      usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
+    })
+    const chatResponses = translateAnthropicToResponses(backToAnthropic, turn1)
+    expect(chatResponses.output).toEqual([
+      {
+        id: expect.stringMatching(/^tsc_/) as unknown as string,
+        type: 'tool_search_call',
+        call_id: 'call_ts1',
+        execution: 'client',
+        status: 'completed',
+        arguments: { query: 'github issue', limit: 5 },
+      },
+    ])
+
+    // Streaming SSE: emits added (in_progress) + done (completed with object args),
+    // with NO function_call_arguments deltas.
+    async function* anthropicEvents() {
+      yield {
+        event: 'message_start',
+        data: JSON.stringify({
+          type: 'message_start',
+          message: {
+            id: 'msg_ts_stream',
+            type: 'message',
+            role: 'assistant',
+            model: 'claude-sonnet-4.6',
+            content: [],
+            stop_reason: null,
+            stop_sequence: null,
+            usage: { input_tokens: 50, output_tokens: 0 },
+          },
+        }),
+      }
+      yield {
+        event: 'content_block_start',
+        data: JSON.stringify({
+          type: 'content_block_start',
+          index: 0,
+          content_block: {
+            type: 'tool_use',
+            id: 'call_ts_stream',
+            name: 'tool_search',
+            input: {},
+          },
+        }),
+      }
+      yield {
+        event: 'content_block_delta',
+        data: JSON.stringify({
+          type: 'content_block_delta',
+          index: 0,
+          delta: {
+            type: 'input_json_delta',
+            partial_json: '{"query":"github',
+          },
+        }),
+      }
+      yield {
+        event: 'content_block_delta',
+        data: JSON.stringify({
+          type: 'content_block_delta',
+          index: 0,
+          delta: {
+            type: 'input_json_delta',
+            partial_json: ' issue"}',
+          },
+        }),
+      }
+      yield {
+        event: 'content_block_stop',
+        data: JSON.stringify({ type: 'content_block_stop', index: 0 }),
+      }
+      yield {
+        event: 'message_delta',
+        data: JSON.stringify({
+          type: 'message_delta',
+          delta: { stop_reason: 'tool_use', stop_sequence: null },
+          usage: { output_tokens: 15 },
+        }),
+      }
+      yield {
+        event: 'message_stop',
+        data: JSON.stringify({ type: 'message_stop' }),
+      }
+    }
+    const streamEvents: Array<ResponseStreamEvent> = []
+    for await (const event of translateMessagesStream(
+      anthropicEvents(),
+      turn1,
+    )) {
+      streamEvents.push(event)
+    }
+    expect(
+      streamEvents.some((e) =>
+        e.type.startsWith('response.function_call_arguments'),
+      ),
+    ).toBe(false)
+    const added = streamEvents.find(
+      (e) => e.type === 'response.output_item.added',
+    )
+    const done = streamEvents.find(
+      (e) => e.type === 'response.output_item.done',
+    )
+    expect(added).toMatchObject({
+      type: 'response.output_item.added',
+      item: {
+        id: expect.stringMatching(/^tsc_/) as unknown as string,
+        type: 'tool_search_call',
+        call_id: 'call_ts_stream',
+        execution: 'client',
+        status: 'in_progress',
+        arguments: {},
+      },
+    })
+    expect(done).toMatchObject({
+      type: 'response.output_item.done',
+      item: {
+        id: (added as { item: { id: string } }).item.id,
+        type: 'tool_search_call',
+        call_id: 'call_ts_stream',
+        execution: 'client',
+        status: 'completed',
+        arguments: { query: 'github issue' },
+      },
+    })
+
+    // Turn 2: tool_search_output activates deferred flat + namespaced tools appended
+    // after Turn-1 tools so the prompt-cache prefix stays stable.
+    const turn2 = translate({
+      input: [
+        {
+          role: 'user',
+          content: 'Find the GitHub issue tool',
+          type: 'message',
+        },
+        {
+          id: 'tsc_call_ts1',
+          type: 'tool_search_call',
+          call_id: 'call_ts1',
+          execution: 'client',
+          status: 'completed',
+          arguments: { query: 'github issue' },
+        },
+        {
+          type: 'tool_search_output',
+          call_id: 'call_ts1',
+          execution: 'client',
+          status: 'completed',
+          tools: [
+            {
+              type: 'function',
+              name: 'github_list_prs',
+              description: 'List PRs',
+              defer_loading: true,
+              parameters: {
+                type: 'object',
+                properties: { repo: { type: 'string' } },
+              },
+            },
+            {
+              type: 'namespace',
+              name: 'mcp__github',
+              description: 'GitHub MCP',
+              tools: [
+                {
+                  type: 'function',
+                  name: 'get_issue',
+                  description: 'Get an issue',
+                  defer_loading: true,
+                  parameters: {
+                    type: 'object',
+                    properties: { number: { type: 'number' } },
+                  },
+                },
+              ],
+            },
+          ],
+        },
+      ],
+      tools: [
+        {
+          type: 'function',
+          name: 'exec_command',
+          description: 'Run shell',
+          parameters: {
+            type: 'object',
+            properties: { cmd: { type: 'string' } },
+          },
+        },
+        {
+          type: 'function',
+          name: 'github_list_prs',
+          description: 'List PRs',
+          defer_loading: true,
+          parameters: {
+            type: 'object',
+            properties: { repo: { type: 'string' } },
+          },
+        },
+        { type: 'tool_search', execution: 'client' },
+      ],
+    })
+
+    const turn2ToolNames = (turn2.messagesPayload.tools ?? []).map(
+      (t) => t.name,
+    )
+    expect(turn2ToolNames.slice(0, 2)).toEqual(['exec_command', 'tool_search'])
+    expect(turn2ToolNames).toContain('github_list_prs')
+    const nsDescriptor = Array.from(turn2.registry.byAlias.values()).find(
+      (d) => d.name === 'get_issue' && d.namespace === 'mcp__github',
+    )
+    expect(nsDescriptor).toBeDefined()
+    expect(turn2ToolNames).toContain(nsDescriptor!.alias)
+
+    // Replayed assistant tool_use + user tool_result for the search call.
+    expect(turn2.messagesPayload.messages[1]).toMatchObject({
+      role: 'assistant',
+      content: [
+        {
+          type: 'tool_use',
+          id: 'call_ts1',
+          name: 'tool_search',
+          input: { query: 'github issue' },
+        },
+      ],
+    })
+    expect(turn2.messagesPayload.messages[2]).toMatchObject({
+      role: 'user',
+      content: [
+        {
+          type: 'tool_result',
+          tool_use_id: 'call_ts1',
+        },
+      ],
+    })
+
+    // Calling the activated namespaced tool restores original name + namespace.
+    const turn2Result = translateAnthropicToResponses(
+      {
+        id: 'msg_ts2',
+        type: 'message',
+        role: 'assistant',
+        model: 'claude-sonnet-4.6',
+        stop_reason: 'tool_use',
+        stop_sequence: null,
+        content: [
+          {
+            type: 'tool_use',
+            id: 'call_issue_1',
+            name: nsDescriptor!.alias,
+            input: { number: 42 },
+          },
+        ],
+        usage: { input_tokens: 120, output_tokens: 25 },
+      },
+      turn2,
+    )
+    expect(turn2Result.output).toEqual([
+      {
+        id: expect.stringMatching(/^fc_/) as unknown as string,
+        type: 'function_call',
+        call_id: 'call_issue_1',
+        name: 'get_issue',
+        namespace: 'mcp__github',
+        arguments: '{"number":42}',
+        status: 'completed',
+      },
+    ])
   })
 
   test('maps only valid Anthropic effort levels', () => {
