@@ -1,5 +1,13 @@
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { expect, test } from 'bun:test'
-import { createCodexCatalog } from '../src/harnesses/codex-catalog'
+import {
+  CODEX_COMPACT_CONTEXT_WINDOW,
+  codexFullContextSlug,
+  createCodexCatalog,
+} from '../src/harnesses/codex-catalog'
+import { CodexConfigurations } from '../src/harnesses/codex-configurations'
 import { createGateway, SourceService } from '../src/runtime'
 
 test('Codex uses a native models envelope and exact qualified routes, with conservative capabilities', () => {
@@ -202,4 +210,238 @@ test('Codex catalog enforces the actual native client response-size limit', asyn
   )
   expect(response.status).toBe(413)
   expect(await response.text()).toContain('1 MiB')
+})
+
+test('Codex catalog splits >=512k models into 256k default and full-context variants without slug collisions', () => {
+  const catalog = createCodexCatalog([
+    {
+      id: 'copilot/claude-opus-5.5',
+      name: 'Claude Opus 5.5',
+      sourceId: 'copilot',
+      sourceLabel: 'GitHub Copilot',
+      protocol: 'responses',
+      protocols: ['responses'],
+      supportsTools: true,
+      contextWindow: 1_000_000,
+      maxOutputTokens: 64_000,
+    },
+    {
+      id: 'copilot/gemini-4-neon',
+      name: 'Gemini 4 Neon',
+      sourceId: 'copilot',
+      sourceLabel: 'GitHub Copilot',
+      protocol: 'responses',
+      protocols: ['responses'],
+      supportsTools: true,
+      contextWindow: 1_048_576,
+    },
+    {
+      id: 'copilot/mid-512',
+      name: 'Mid 512',
+      sourceId: 'copilot',
+      sourceLabel: 'GitHub Copilot',
+      protocol: 'responses',
+      protocols: ['responses'],
+      supportsTools: true,
+      contextWindow: 512_000,
+    },
+    {
+      id: 'copilot/gpt-5.4',
+      name: 'GPT-5.4',
+      sourceId: 'copilot',
+      sourceLabel: 'GitHub Copilot',
+      protocol: 'responses',
+      protocols: ['responses'],
+      supportsTools: true,
+      contextWindow: 400_000,
+    },
+    // Upstream already publishes both base and `-1m`; collision guard keeps both intact.
+    {
+      id: 'copilot/custom',
+      name: 'Custom',
+      sourceId: 'copilot',
+      sourceLabel: 'GitHub Copilot',
+      protocol: 'responses',
+      protocols: ['responses'],
+      supportsTools: true,
+      contextWindow: 1_000_000,
+    },
+    {
+      id: 'copilot/custom-1m',
+      name: 'Custom Native 1M',
+      sourceId: 'copilot',
+      sourceLabel: 'GitHub Copilot',
+      protocol: 'responses',
+      protocols: ['responses'],
+      supportsTools: true,
+      contextWindow: 1_000_000,
+    },
+  ])
+
+  expect(catalog.models.map((m) => m.slug)).toEqual([
+    'copilot/claude-opus-5.5',
+    'copilot/claude-opus-5.5-1m',
+    'copilot/gemini-4-neon',
+    'copilot/gemini-4-neon-1m',
+    'copilot/mid-512',
+    'copilot/mid-512-512k',
+    'copilot/gpt-5.4',
+    'copilot/custom',
+    'copilot/custom-1m',
+  ])
+
+  const bySlug = new Map(catalog.models.map((m) => [m.slug, m]))
+  expect(bySlug.get('copilot/claude-opus-5.5')).toMatchObject({
+    display_name: 'Claude Opus 5.5 (256k) / GitHub Copilot',
+    context_window: CODEX_COMPACT_CONTEXT_WINDOW,
+    max_context_window: CODEX_COMPACT_CONTEXT_WINDOW,
+    max_output_tokens: 64_000,
+    supports_search_tool: true,
+  })
+  expect(bySlug.get('copilot/claude-opus-5.5-1m')).toMatchObject({
+    display_name: 'Claude Opus 5.5 (1M) / GitHub Copilot',
+    context_window: 1_000_000,
+    max_context_window: 1_000_000,
+    max_output_tokens: 64_000,
+    supports_search_tool: true,
+  })
+  expect(bySlug.get('copilot/gemini-4-neon-1m')).toMatchObject({
+    display_name: 'Gemini 4 Neon (1M) / GitHub Copilot',
+    context_window: 1_048_576,
+    max_context_window: 1_048_576,
+  })
+  expect(bySlug.get('copilot/mid-512-512k')).toMatchObject({
+    display_name: 'Mid 512 (512k) / GitHub Copilot',
+    context_window: 512_000,
+    max_context_window: 512_000,
+  })
+  expect(bySlug.get('copilot/gpt-5.4')).toMatchObject({
+    display_name: 'GPT-5.4 / GitHub Copilot',
+    context_window: 400_000,
+    max_context_window: 400_000,
+  })
+  expect(bySlug.get('copilot/custom')).toMatchObject({
+    display_name: 'Custom / GitHub Copilot',
+    context_window: 1_000_000,
+  })
+  expect(
+    codexFullContextSlug('copilot/claude-opus-5.5', {
+      protocol: 'responses',
+      contextWindow: 1_000_000,
+    }),
+  ).toBe('copilot/claude-opus-5.5-1m')
+})
+
+test('gateway resolves Codex full-context variant slugs and strips the suffix upstream while respecting sharing', async () => {
+  const upstreamModels: string[] = []
+  const sources = new SourceService(
+    [],
+    { get: () => 'synthetic', set: () => {}, remove: () => {} },
+    () => {},
+    async (url, init) => {
+      if (url.endsWith('/models')) {
+        return Response.json({
+          data: [
+            {
+              id: 'claude-opus-5.5',
+              modelbridge: {
+                protocol: 'responses',
+                supportsTools: true,
+                contextWindow: 1_000_000,
+              },
+            },
+          ],
+        })
+      }
+      const rawBody = typeof init?.body === 'string' ? init.body : '{}'
+      const body = JSON.parse(rawBody) as { model?: string }
+      upstreamModels.push(body.model ?? '')
+      return Response.json({ id: 'resp_1', status: 'completed', output: [] })
+    },
+  )
+  const source = await sources.add({
+    label: 'Host',
+    kind: 'api',
+    baseUrl: 'https://provider.example/v1',
+    protocol: 'responses',
+    apiKey: 'synthetic',
+    shared: true,
+  })
+
+  const fullSlug = `${source.id}/claude-opus-5.5-1m`
+  expect(sources.resolve(fullSlug)?.model.id).toBe('claude-opus-5.5')
+
+  const gateway = createGateway(sources, 'local-key', true)
+  const res = await gateway.request('/v1/responses', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer local-key',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ model: fullSlug, input: 'hi' }),
+  })
+  expect(res.status).toBe(200)
+  expect(upstreamModels).toEqual(['claude-opus-5.5'])
+
+  // Revoking model access also blocks the -1m variant slug.
+  sources.setShared(source.id, true, [])
+  const revoked = await gateway.request('/v1/responses', {
+    method: 'POST',
+    headers: {
+      Authorization: 'Bearer local-key',
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({ model: fullSlug, input: 'hi' }),
+  })
+  expect(revoked.status).toBe(404)
+})
+
+test('CodexConfigurations accepts full-context variant slugs without flagging missingModel', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mb-codex-variant-'))
+  try {
+    const store = new Map<string, string>()
+    const configs = await CodexConfigurations.open(
+      path.join(dir, 'config.toml'),
+      path.join(dir, 'codex'),
+      {
+        get: (id) => {
+          const v = store.get(id)
+          if (!v) throw new Error('missing')
+          return v
+        },
+        set: (id, value) => {
+          store.set(id, value)
+        },
+        remove: (id) => {
+          store.delete(id)
+        },
+      },
+      { command: 'modelbridge', args: ['credential'] },
+    )
+    const models = [
+      {
+        id: 'copilot/claude-opus-5.5',
+        name: 'Claude Opus 5.5',
+        sourceId: 'copilot',
+        sourceLabel: 'GitHub Copilot',
+        protocol: 'responses' as const,
+        protocols: ['responses' as const],
+        supportsTools: true,
+        contextWindow: 1_000_000,
+      },
+    ]
+    const preview = configs.preview(
+      'Opus 1M',
+      'copilot/claude-opus-5.5-1m',
+      models,
+      'http://127.0.0.1:4321/v1',
+    )
+    await configs.apply(preview.id)
+    const status = configs.status(models)
+    expect(status.effective.model).toBe('copilot/claude-opus-5.5-1m')
+    expect(status.missingModel).toBe(false)
+    expect(status.catalogStale).toBe(false)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })

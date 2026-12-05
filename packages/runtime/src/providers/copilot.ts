@@ -17,6 +17,12 @@ import {
   prepareNativeResponsesInput,
   withoutReplayedThinking,
 } from './copilot-compatibility/cross-model-history'
+import {
+  prepareNativeToolSearchRequest,
+  rewriteNativeToolSearchResult,
+  rewriteNativeToolSearchStream,
+  type NativeToolSearchBridge,
+} from './copilot-compatibility/tool-search-bridge'
 import type {
   AnthropicMessagesPayload,
   AnthropicResponse,
@@ -731,9 +737,27 @@ export class CopilotProvider {
         payload.input = prepareNativeResponsesInput(
           input as Array<ResponseInputItem>,
         ).input
-      const response = await send(payload, initiator)
+      const respond = async (
+        upstream: Response,
+        bridge: NativeToolSearchBridge | null,
+      ) => {
+        if (!upstream.ok) return this.failure(source.id, token, upstream)
+        if (!bridge) return upstream
+        const contentType = upstream.headers.get('content-type') ?? ''
+        if (payload.stream || contentType.includes('text/event-stream')) {
+          return eventStream(
+            rewriteNativeToolSearchStream(events(upstream), bridge),
+          )
+        }
+        const decoded: unknown = JSON.parse(
+          await readBoundedText(upstream, 8 * 1024 * 1024),
+        )
+        return Response.json(rewriteNativeToolSearchResult(decoded, bridge))
+      }
+      const bridge = prepareNativeToolSearchRequest(payload)
+      const response = await send(bridge?.payload ?? payload, initiator)
       if (response.ok || response.status !== 400 || !Array.isArray(input))
-        return response.ok ? response : this.failure(source.id, token, response)
+        return respond(response, bridge)
       // Reasoning from before ModelBridge tagged it cannot be told apart from
       // GPT's own, so earlier turns' reasoning is dropped if GPT rejects it.
       const detail = await response.clone().text()
@@ -744,8 +768,10 @@ export class CopilotProvider {
       if (!/could not be verified/iu.test(detail) || !retry.changed)
         return this.failure(source.id, token, response)
       await response.body?.cancel()
-      const second = await send({ ...payload, input: retry.input }, initiator)
-      return second.ok ? second : this.failure(source.id, token, second)
+      const retryPayload = { ...payload, input: retry.input }
+      const retryBridge = prepareNativeToolSearchRequest(retryPayload)
+      const second = await send(retryBridge?.payload ?? retryPayload, initiator)
+      return respond(second, retryBridge)
     }
     if (Array.isArray(payload.input))
       payload.input = await this.rehydrateCompactions(

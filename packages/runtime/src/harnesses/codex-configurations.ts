@@ -4,7 +4,11 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { AvailableModel, Credentials } from '../contracts'
 import { atomicWrite, readOptional } from '../credentials/vault'
-import { createCodexCatalog, codexDefaultReasoning } from './codex-catalog'
+import {
+  createCodexCatalog,
+  codexDefaultReasoning,
+  resolveCodexCatalogModel,
+} from './codex-catalog'
 import {
   configureCodex,
   configValue,
@@ -174,12 +178,7 @@ export class CodexConfigurations {
             !active.content.includes(JSON.stringify(value).slice(1, -1)),
         ),
       missingModel:
-        !!active
-        && !!models
-        && !models.some(
-          (model) =>
-            model.id === active.model && model.protocol === 'responses',
-        ),
+        !!active && !!models && !resolveCodexCatalogModel(models, active.model),
       revisions: (this.saved?.revisions ?? []).map(
         ({ id, label, model, createdAt, action }) => ({
           id,
@@ -275,7 +274,7 @@ export class CodexConfigurations {
     url: string,
   ): CodexPreview {
     const validLabel = z.string().trim().min(1).max(100).parse(label)
-    const model = models.find((item) => item.id === modelId)
+    const model = resolveCodexCatalogModel(models, modelId)
     if (!model || model.protocol !== 'responses')
       throw new Error(
         'Choose an available Responses-compatible model for Codex.',
@@ -286,7 +285,7 @@ export class CodexConfigurations {
     const id = randomUUID()
     const before = readOptional(this.configPath)
     const content = configureCodex(before ?? '', {
-      model: model.id,
+      model: modelId,
       url,
       catalogPath: path.join(this.directory, `${id}.models.json`),
       helperCommand: this.helper.command,
@@ -298,7 +297,7 @@ export class CodexConfigurations {
       before,
       content,
       catalog,
-      model.id,
+      modelId,
       'configure',
     )
     const prepared = this.previews.get(preview.id)

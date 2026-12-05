@@ -9,6 +9,7 @@ import type {
   ResponseOutputItem,
   ResponseOutputMessage,
   ResponseOutputReasoning,
+  ResponseOutputToolSearchCall,
   ResponsesResult,
   ResponseStreamEvent,
 } from './responses'
@@ -66,11 +67,18 @@ interface StreamCustomToolState
   type: 'custom_tool'
 }
 
+interface StreamToolSearchState
+  extends StreamOutputState<ResponseOutputToolSearchCall> {
+  argumentsJson: string
+  type: 'tool_search'
+}
+
 type StreamBlockState =
   | StreamCustomToolState
   | StreamFunctionToolState
   | StreamMessageState
   | StreamReasoningState
+  | StreamToolSearchState
 
 interface TranslationState {
   blocks: Map<number, StreamBlockState>
@@ -484,6 +492,40 @@ function* startContentBlock(
     const descriptor = resolveToolDescriptor(state.context.registry, block.name)
     if (descriptor.kind === 'web_search')
       state.context.registry.webSearchCalls.add(block.id)
+    if (descriptor.kind === 'tool_search') {
+      const initialArgs =
+        (
+          typeof block.input === 'object'
+          && block.input !== null
+          && !Array.isArray(block.input)
+        ) ?
+          block.input
+        : {}
+      const item: ResponseOutputToolSearchCall = {
+        id: `tsc_${state.responseId.slice(-18)}_${event.index}`,
+        type: 'tool_search_call',
+        call_id: block.id,
+        execution: 'client',
+        status: 'in_progress',
+        arguments: initialArgs,
+      }
+      const output = addOutput(state, item)
+      state.blocks.set(event.index, {
+        ...output,
+        type: 'tool_search',
+        argumentsJson:
+          Object.keys(initialArgs).length > 0 ?
+            JSON.stringify(initialArgs)
+          : '',
+        done: false,
+      })
+      yield createEvent(state, {
+        type: 'response.output_item.added',
+        output_index: output.outputIndex,
+        item: structuredClone(item),
+      })
+      return
+    }
     const common = {
       call_id: block.id,
       name: descriptor.name,
@@ -619,6 +661,11 @@ function* translateContentDelta(
     return
   }
 
+  if (event.delta.type === 'input_json_delta' && block.type === 'tool_search') {
+    block.argumentsJson += event.delta.partial_json
+    return
+  }
+
   if (event.delta.type === 'input_json_delta' && block.type === 'custom_tool') {
     const delta = block.decoder.append(event.delta.partial_json)
     if (delta) {
@@ -707,6 +754,8 @@ function* closeContentBlock(
         reasoningFamily(state.context.originalPayload.model),
         block.signature,
       ) || EMPTY_SIGNATURE_ENCRYPTED_CONTENT
+  } else if (block.type === 'tool_search') {
+    block.item.arguments = parseToolSearchArguments(block.argumentsJson)
   } else if (block.type === 'custom_tool') {
     const input = block.decoder.finish()
     block.item.input = input
@@ -908,6 +957,23 @@ function mergeUsage(
     input_tokens: incoming.input_tokens ?? current.input_tokens,
     output_tokens: incoming.output_tokens ?? current.output_tokens,
   }
+}
+
+function parseToolSearchArguments(raw: string): Record<string, unknown> {
+  if (!raw.trim()) return {}
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    if (
+      typeof parsed === 'object'
+      && parsed !== null
+      && !Array.isArray(parsed)
+    ) {
+      return parsed as Record<string, unknown>
+    }
+  } catch {
+    return {}
+  }
+  return {}
 }
 
 function parseAnthropicEvent(data: string): AnthropicStreamEventData {

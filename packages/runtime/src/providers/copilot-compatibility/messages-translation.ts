@@ -27,6 +27,7 @@ import type {
   ResponseOutputCustomToolCall,
   ResponseOutputFunctionCall,
   ResponseOutputItem,
+  ResponseOutputToolSearchCall,
   Reasoning,
   ResponsesPayload,
   ResponsesResult,
@@ -127,7 +128,7 @@ export class ResponsesMessagesTranslationError extends Error {
 
 export interface MessagesToolDescriptor {
   alias: string
-  kind: 'custom' | 'function' | 'web_search'
+  kind: 'custom' | 'function' | 'tool_search' | 'web_search'
   name: string
   namespace?: string
 }
@@ -154,6 +155,22 @@ const WEB_SEARCH_INPUT_SCHEMA: Record<string, unknown> = {
   type: 'object',
   properties: {
     query: { type: 'string', description: 'The web search query.' },
+  },
+  required: ['query'],
+  additionalProperties: false,
+}
+
+const TOOL_SEARCH_TOOL_NAME = 'tool_search'
+const TOOL_SEARCH_DEFAULT_DESCRIPTION =
+  'Search available deferred tools by keyword and load their definitions into the conversation.'
+const TOOL_SEARCH_DEFAULT_INPUT_SCHEMA: Record<string, unknown> = {
+  type: 'object',
+  properties: {
+    query: { type: 'string', description: 'Search query for deferred tools.' },
+    limit: {
+      type: 'number',
+      description: 'Maximum number of tools to return.',
+    },
   },
   required: ['query'],
   additionalProperties: false,
@@ -455,15 +472,15 @@ function createToolRegistry(payload: ResponsesPayload): MessagesToolRegistry {
   }
 
   for (const tool of payload.tools ?? []) {
-    registerTool(tool, registry)
+    registerTool(tool, registry, [], false)
   }
 
   if (Array.isArray(payload.input)) {
     for (const item of payload.input) {
       const type = getItemType(item)
-      if (type !== 'additional_tools') continue
+      if (type !== 'additional_tools' && type !== 'tool_search_output') continue
       for (const tool of getArrayField(item, 'tools')) {
-        registerTool(tool, registry)
+        registerTool(tool, registry, [], true)
       }
     }
   }
@@ -475,6 +492,7 @@ function registerTool(
   tool: unknown,
   registry: MessagesToolRegistry,
   namespaces: Array<string> = [],
+  includeDeferred = false,
 ): void {
   if (!isRecord(tool)) {
     throw new ResponsesMessagesTranslationError(
@@ -492,7 +510,7 @@ function registerTool(
       )
     }
     for (const child of namespaceTool.tools) {
-      registerTool(child, registry, [...namespaces, namespace])
+      registerTool(child, registry, [...namespaces, namespace], includeDeferred)
     }
     return
   }
@@ -502,11 +520,30 @@ function registerTool(
     return
   }
 
+  if (type === 'tool_search') {
+    const execution = getOptionalStringField(tool, 'execution')
+    if (execution && execution !== 'client') {
+      throw new ResponsesMessagesTranslationError(
+        `Responses Messages fallback does not support '${execution}' tool_search execution`,
+      )
+    }
+    registerToolSearchTool(
+      registry,
+      getOptionalStringField(tool, 'description'),
+      isRecord(tool.parameters) ? tool.parameters : null,
+    )
+    return
+  }
+
   if (type !== 'function' && type !== 'custom') {
     const suffix = type ? ` '${type}'` : ' without a type'
     throw new ResponsesMessagesTranslationError(
       `Responses Messages fallback does not support tool${suffix}`,
     )
+  }
+
+  if (!includeDeferred && tool.defer_loading === true) {
+    return
   }
 
   const name = getStringField(tool, 'name')
@@ -528,6 +565,33 @@ function registerTool(
         : null,
     },
     registry,
+  )
+}
+
+function registerToolSearchTool(
+  registry: MessagesToolRegistry,
+  description?: string | null,
+  parameters?: Record<string, unknown> | null,
+): MessagesToolDescriptor {
+  return registerMessagesTool(
+    {
+      kind: 'tool_search',
+      name: TOOL_SEARCH_TOOL_NAME,
+      description: description?.trim() || TOOL_SEARCH_DEFAULT_DESCRIPTION,
+      parameters: parameters ?? TOOL_SEARCH_DEFAULT_INPUT_SCHEMA,
+    },
+    registry,
+  )
+}
+
+export function findToolSearchTool(
+  registry: MessagesToolRegistry,
+): MessagesToolDescriptor | undefined {
+  return registry.byOriginal.get(
+    createOriginalToolKey({
+      kind: 'tool_search',
+      name: TOOL_SEARCH_TOOL_NAME,
+    }),
   )
 }
 
@@ -653,7 +717,7 @@ function translateInputItems(
   let userMessageSeen = false
   let replayedSearches = 0
   const pendingCalls: Array<{
-    kind: 'function' | 'custom'
+    kind: 'function' | 'custom' | 'tool_search'
     missingId: boolean
     block: AnthropicToolUseBlock
   }> = []
@@ -692,7 +756,8 @@ function translateInputItems(
         && (type === 'reasoning'
           || type === 'web_search_call'
           || type === 'function_call'
-          || type === 'custom_tool_call'))
+          || type === 'custom_tool_call'
+          || type === 'tool_search_call'))
     ) {
       pendingCalls.length = 0
       receivingResults = false
@@ -701,6 +766,7 @@ function translateInputItems(
       type !== 'web_search_call'
       && type !== 'function_call'
       && type !== 'custom_tool_call'
+      && type !== 'tool_search_call'
     )
       flushSearchResults()
     switch (type) {
@@ -775,10 +841,25 @@ function translateInputItems(
         pendingCalls.push({ kind, missingId: !id, block })
         break
       }
+      case 'tool_search_call': {
+        const id = getToolCallId(item, type)
+        const block = translateInputToolSearchCall(
+          item,
+          messages,
+          registry,
+          id || missingCallId(),
+        )
+        pendingCalls.push({ kind: 'tool_search', missingId: !id, block })
+        break
+      }
       case 'function_call_output':
-      case 'custom_tool_call_output': {
+      case 'custom_tool_call_output':
+      case 'tool_search_output': {
         receivingResults = true
-        const kind = type === 'function_call_output' ? 'function' : 'custom'
+        const kind =
+          type === 'function_call_output' ? 'function'
+          : type === 'custom_tool_call_output' ? 'custom'
+          : 'tool_search'
         const originalId = getToolCallId(item, type)
         let callId = originalId ? toAnthropicToolId(originalId) : undefined
         let matching = pendingCalls.findIndex(
@@ -808,6 +889,7 @@ function translateInputItems(
             if (
               nextType !== 'function_call_output'
               && nextType !== 'custom_tool_call_output'
+              && nextType !== 'tool_search_output'
             )
               break
             const id = getToolCallId(next, nextType)
@@ -826,10 +908,13 @@ function translateInputItems(
           }
         }
         if (matching >= 0) pendingCalls.splice(matching, 1)
-        const content = translateToolResultContent(
-          (item as Record<string, unknown>).output,
-          `${type}.output`,
-        )
+        const content =
+          type === 'tool_search_output' ?
+            describeToolSearchOutput(getArrayField(item, 'tools'), registry)
+          : translateToolResultContent(
+              (item as Record<string, unknown>).output,
+              `${type}.output`,
+            )
         if (!callId) {
           appendUserBlock(messages, {
             type: 'text',
@@ -1021,6 +1106,67 @@ function translateInputToolCall(
   }
   appendAssistantBlock(messages, block)
   return block
+}
+
+function translateInputToolSearchCall(
+  item: ResponseInputItem,
+  messages: Array<AnthropicInputMessage>,
+  registry: MessagesToolRegistry,
+  id: string,
+): AnthropicToolUseBlock {
+  if (!isRecord(item)) {
+    throw new ResponsesMessagesTranslationError(
+      'Invalid Responses tool_search_call item',
+    )
+  }
+  const descriptor =
+    findToolSearchTool(registry) ?? registerToolSearchTool(registry)
+  const rawArguments = item.arguments
+  const input =
+    isRecord(rawArguments) ? rawArguments
+    : typeof rawArguments === 'string' ?
+      parseFunctionArguments(rawArguments, 'tool_search_call.arguments')
+    : {}
+  const block: AnthropicToolUseBlock = {
+    type: 'tool_use',
+    id: toAnthropicToolId(id),
+    name: descriptor.alias,
+    input,
+  }
+  appendAssistantBlock(messages, block)
+  return block
+}
+
+function describeToolSearchOutput(
+  tools: Array<unknown>,
+  registry: MessagesToolRegistry,
+): string {
+  const names: Array<string> = []
+  const collect = (entries: Array<unknown>, namespaces: Array<string>) => {
+    for (const entry of entries) {
+      if (!isRecord(entry)) continue
+      const type = getStringField(entry, 'type')
+      if (type === 'namespace') {
+        const ns = getStringField(entry, 'name')
+        const children = getArrayField(entry, 'tools')
+        if (ns) collect(children, [...namespaces, ns])
+        continue
+      }
+      if (type !== 'function' && type !== 'custom') continue
+      const name = getStringField(entry, 'name')
+      if (!name) continue
+      const namespace = namespaces.length > 0 ? namespaces.join('.') : undefined
+      const descriptor = registry.byOriginal.get(
+        createOriginalToolKey({ kind: type, name, namespace }),
+      )
+      names.push(
+        descriptor?.alias ?? (namespace ? `${namespace}.${name}` : name),
+      )
+    }
+  }
+  collect(tools, [])
+  if (names.length === 0) return 'No matching deferred tools found.'
+  return `Loaded tools: ${names.join(', ')}. These tools are now available to call.`
 }
 
 const ANTHROPIC_TOOL_ID = /^[A-Za-z0-9_-]+$/u
@@ -1268,6 +1414,15 @@ function translateToolChoice(
   }
 
   const kind = (toolChoice as { type: string }).type
+  if (kind === 'tool_search') {
+    const descriptor = findToolSearchTool(registry)
+    if (!descriptor) {
+      throw new ResponsesMessagesTranslationError(
+        'tool_choice references tool_search, which is not enabled in tools',
+      )
+    }
+    return { type: 'tool', name: descriptor.alias }
+  }
   if (kind !== 'function' && kind !== 'custom') {
     throw new ResponsesMessagesTranslationError(
       `Responses Messages fallback does not support tool_choice type '${String(kind)}'`,
@@ -1341,9 +1496,22 @@ function translateToolUseOutput(
   block: AnthropicToolUseBlock,
   registry: MessagesToolRegistry,
   idSeed: string,
-): ResponseOutputFunctionCall | ResponseOutputCustomToolCall {
+):
+  | ResponseOutputFunctionCall
+  | ResponseOutputCustomToolCall
+  | ResponseOutputToolSearchCall {
   const descriptor = resolveToolDescriptor(registry, block.name)
   if (descriptor.kind === 'web_search') registry.webSearchCalls.add(block.id)
+  if (descriptor.kind === 'tool_search') {
+    return {
+      id: `tsc_${createStableHash(idSeed)}`,
+      type: 'tool_search_call',
+      call_id: block.id,
+      execution: 'client',
+      status: 'completed',
+      arguments: isRecord(block.input) ? block.input : {},
+    }
+  }
   const common = {
     call_id: block.id,
     name: descriptor.name,
