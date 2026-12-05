@@ -7,28 +7,44 @@ The new desktop structure retains the original Copilot API's direct
 authentication, token exchange, forwarding and protocol translations.
 **There is no Copilot SDK integration.**
 
-**Development pre-release: 0.1.10**, the latest ModelBridge release.
+**Development pre-release: 0.1.11**, the latest ModelBridge release.
 
 I download the unsigned Windows downloads from the
-[ModelBridge 0.1.10 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.10):
+[ModelBridge 0.1.11 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.11):
 
-- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.10/ModelBridge.Setup.0.1.10.exe)
-- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.10/ModelBridge.Setup.0.1.10.exe.sha256)
-- [ModelBridge Host portable EXE](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.10/ModelBridgeHost.0.1.10.exe)
-- [ModelBridge Host SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.10/ModelBridgeHost.0.1.10.exe.sha256)
+- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.11/ModelBridge.Setup.0.1.11.exe)
+- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.11/ModelBridge.Setup.0.1.11.exe.sha256)
+- [ModelBridge Host portable EXE](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.11/ModelBridgeHost.0.1.11.exe)
+- [ModelBridge Host SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.11/ModelBridgeHost.0.1.11.exe.sha256)
 
-I compare `Get-FileHash .\ModelBridge.Setup.0.1.10.exe -Algorithm SHA256`
+I compare `Get-FileHash .\ModelBridge.Setup.0.1.11.exe -Algorithm SHA256`
 with the downloaded checksum before running the installer. Windows may warn
 about an unknown publisher because this development build is not code-signed.
 I use the same installer on the host and client machines, or run the portable
-`ModelBridgeHost.0.1.10.exe` on a host-only machine. If 0.1.3 or later is
-installed, I can use **Update to 0.1.10** in the app instead of reinstalling.
+`ModelBridgeHost.0.1.11.exe` on a host-only machine. If 0.1.3 or later is
+installed, I can use **Update to 0.1.11** in the app instead of reinstalling.
 
 To build the unsigned Windows development installer locally, I run
 `bun run --cwd apps/modelbridge package:win`. Its output is
-`apps/modelbridge/release/ModelBridge.Setup.0.1.10.exe`. This is a test
+`apps/modelbridge/release/ModelBridge.Setup.0.1.11.exe`. This is a test
 candidate, not a verified production release; installation/upgrade/uninstall
 and the real two-machine acceptance test are still pending.
+
+## What's new in 0.1.11: Codex deferred tool search & 256k / full-context variants
+
+- **Deferred MCP tool loading (`supports_search_tool: true`).** ModelBridge's
+  Codex catalog now advertises `supports_search_tool: true` for tool-capable
+  models and translates client-side `tool_search` and `defer_loading` across all
+  three upstream Copilot protocols (Anthropic Messages, Chat Completions, and
+  native Responses). Codex can now lazy-load MCP/app tool schemas on demand
+  instead of eagerly injecting every connected app's schema on Turn 1.
+- **Paired `256k` default and full-context (`-1m` / `-512k`) Codex picker
+  variants.** For high-context models (`>= 512k`), `/v1/codex/models` now emits
+  a `256k` default entry (triggering Codex auto-compaction well before gateway
+  timeouts) alongside an explicit full-context variant (`<model>-1m` or
+  `<model>-512k`). Selecting the full-context variant strips the suffix
+  transparently during routing while preserving all source-sharing and
+  selected-model boundaries.
 
 ## What's new in 0.1.10: ModelBridge Host & SSE keepalive stability
 
