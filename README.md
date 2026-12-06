@@ -40,6 +40,17 @@ without forwarding client credentials. These changes are not in the published
 0.1.11 installer. See [Claude Code setup and tool availability](CLAUDE-CODE.md)
 for the CLI commands, configuration details and integration limits.
 
+## Unreleased: VS Code setup
+
+The current source adds Microsoft VS Code (Stable and Insiders) discovery,
+fork rejection (such as Cursor's `code.cmd`), manual executable selection, and
+BYOK `chatLanguageModels.json` setup using `vendor: "customendpoint"`. Every
+available model is routed to its best native API (`/v1/responses` with
+`statefulResponses: false`, `/v1/messages`, or `/v1/chat/completions`) while
+preserving other BYOK providers, comments and `settings.json`. These changes
+are not in the published 0.1.11 installer. See [VS Code setup](VS-CODE.md) for
+CLI commands, configuration details and BYOK limits.
+
 ## What's new in 0.1.11: Codex deferred tool search & 256k / full-context variants
 
 - **Deferred MCP tool loading (`supports_search_tool: true`).** ModelBridge's
