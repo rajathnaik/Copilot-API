@@ -7,49 +7,49 @@ The new desktop structure retains the original Copilot API's direct
 authentication, token exchange, forwarding and protocol translations.
 **There is no Copilot SDK integration.**
 
-**Development pre-release: 0.1.11**, the latest ModelBridge release.
+**Development pre-release: 0.1.12**, the latest ModelBridge release.
 
 I download the unsigned Windows downloads from the
-[ModelBridge 0.1.11 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.11):
+[ModelBridge 0.1.12 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.12):
 
-- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.11/ModelBridge.Setup.0.1.11.exe)
-- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.11/ModelBridge.Setup.0.1.11.exe.sha256)
-- [ModelBridge Host portable EXE](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.11/ModelBridgeHost.0.1.11.exe)
-- [ModelBridge Host SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.11/ModelBridgeHost.0.1.11.exe.sha256)
+- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.12/ModelBridge.Setup.0.1.12.exe)
+- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.12/ModelBridge.Setup.0.1.12.exe.sha256)
+- [ModelBridge Host portable EXE](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.12/ModelBridgeHost.0.1.12.exe)
+- [ModelBridge Host SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.12/ModelBridgeHost.0.1.12.exe.sha256)
 
-I compare `Get-FileHash .\ModelBridge.Setup.0.1.11.exe -Algorithm SHA256`
+I compare `Get-FileHash .\ModelBridge.Setup.0.1.12.exe -Algorithm SHA256`
 with the downloaded checksum before running the installer. Windows may warn
 about an unknown publisher because this development build is not code-signed.
 I use the same installer on the host and client machines, or run the portable
-`ModelBridgeHost.0.1.11.exe` on a host-only machine. If 0.1.3 or later is
-installed, I can use **Update to 0.1.11** in the app instead of reinstalling.
+`ModelBridgeHost.0.1.12.exe` on a host-only machine. If 0.1.3 or later is
+installed, I can use **Update to 0.1.12** in the app instead of reinstalling.
 
 To build the unsigned Windows development installer locally, I run
 `bun run --cwd apps/modelbridge package:win`. Its output is
-`apps/modelbridge/release/ModelBridge.Setup.0.1.11.exe`. This is a test
+`apps/modelbridge/release/ModelBridge.Setup.0.1.12.exe`. This is a test
 candidate, not a verified production release; installation/upgrade/uninstall
 and the real two-machine acceptance test are still pending.
 
-## Unreleased: Claude Code setup
+## What's new in 0.1.12: Claude Code & VS Code discovery and setup
 
-The current source adds native/npm Claude Code discovery, refreshed Windows
-PATH checks, manual executable selection, and desktop credential-helper setup.
-Preview, stale-path/model checks and restore preserve unrelated settings.
-Native Messages routes retain Claude's beta/version headers across remote hops
-without forwarding client credentials. These changes are not in the published
-0.1.11 installer. See [Claude Code setup and tool availability](CLAUDE-CODE.md)
-for the CLI commands, configuration details and integration limits.
-
-## Unreleased: VS Code setup
-
-The current source adds Microsoft VS Code (Stable and Insiders) discovery,
-fork rejection (such as Cursor's `code.cmd`), manual executable selection, and
-BYOK `chatLanguageModels.json` setup using `vendor: "customendpoint"`. Every
-available model is routed to its best native API (`/v1/responses` with
-`statefulResponses: false`, `/v1/messages`, or `/v1/chat/completions`) while
-preserving other BYOK providers, comments and `settings.json`. These changes
-are not in the published 0.1.11 installer. See [VS Code setup](VS-CODE.md) for
-CLI commands, configuration details and BYOK limits.
+- **Claude Code auto-discovery and credential-helper setup.** Discovers native
+  and npm Claude Code installations (including refreshed Windows PATH checks),
+  supports manual executable selection, and configures `~/.claude/settings.json`
+  with the desktop `apiKeyHelper`, explicit Opus/Sonnet/Haiku/Fable model pins,
+  stale-path/model checks, and restore that preserves unrelated settings. Native
+  Messages routes retain Claude beta/version headers across remote hops without
+  forwarding client credentials. See [Claude Code setup and tool availability](CLAUDE-CODE.md).
+- **VS Code (Stable & Insiders) discovery and BYOK chat model setup.** Discovers
+  Microsoft VS Code installations while rejecting forks such as Cursor, supports
+  manual executable selection, and configures `chatLanguageModels.json` using
+  `vendor: "customendpoint"` with `x-api-key` and `x-modelbridge-app: vscode`
+  request headers for usage attribution. Routes each model to its best native
+  API (`/v1/responses` with `statefulResponses: false`, `/v1/messages`, or
+  `/v1/chat/completions`) while preserving other BYOK providers, comments, and
+  `settings.json`. See [VS Code setup](VS-CODE.md).
+- **Responses encrypted reasoning replay fix.** Strips client-reassigned
+  reasoning item IDs (such as VS Code's `rs_byok_*`) when replaying encrypted
+  reasoning items on `/v1/responses` so multi-turn GPT tool loops succeed.
 
 ## What's new in 0.1.11: Codex deferred tool search & 256k / full-context variants
 
