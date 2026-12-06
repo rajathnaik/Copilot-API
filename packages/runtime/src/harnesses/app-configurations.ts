@@ -35,9 +35,21 @@ import {
   writeDeepseekCredential,
   type DeepSeekProfile,
 } from './deepseek-config'
+import {
+  vscodeConfigPath,
+  vscodeModelsFormat,
+  vscodeProviderEntry,
+} from './vscode-config'
+export {
+  preferredVsCodeProtocol,
+  vscodeConfigPath,
+  vscodeEditionFolder,
+} from './vscode-config'
+export type { VsCodeEdition } from './vscode-config'
 
 export const configurableApps = [
   'claude-code',
+  'vscode',
   'hermes',
   'openclaw',
   'opencode',
@@ -49,6 +61,7 @@ export const configurableAppSchema = z.enum(configurableApps)
 
 export const appProtocols: Record<ConfigurableApp, Protocol> = {
   'claude-code': 'messages',
+  vscode: 'chat-completions',
   hermes: 'chat-completions',
   openclaw: 'chat-completions',
   opencode: 'chat-completions',
@@ -58,6 +71,7 @@ export const appProtocols: Record<ConfigurableApp, Protocol> = {
 
 const appNames: Record<ConfigurableApp, string> = {
   'claude-code': 'Claude Code',
+  vscode: 'VS Code',
   hermes: 'Hermes Agent',
   openclaw: 'OpenClaw',
   opencode: 'OpenCode',
@@ -155,6 +169,13 @@ export interface AppConfigureOptions {
 
 export interface ClaudeConfigurationIntegration {
   helper: ClaudeCredentialHelper
+  verify: () => Promise<void>
+  models: () => AvailableModel[]
+  origin: () => string
+}
+
+export interface VsCodeConfigurationIntegration {
+  configPath: () => string | null
   verify: () => Promise<void>
   models: () => AvailableModel[]
   origin: () => string
@@ -373,6 +394,17 @@ function family(
 const servable = (models: AvailableModel[], protocol: Protocol) =>
   models.filter((model) => model.protocols.includes(protocol))
 
+const servableForApp = (app: ConfigurableApp, models: AvailableModel[]) =>
+  app === 'vscode' ?
+    models.filter((model) => model.protocols.length > 0)
+  : servable(models, appProtocols[app])
+
+const supportsApp = (app: ConfigurableApp, model: AvailableModel | undefined) =>
+  !!model
+  && (app === 'vscode' ?
+    model.protocols.length > 0
+  : model.protocols.includes(appProtocols[app]))
+
 function claudeLimits(model: AvailableModel, models: AvailableModel[]) {
   const ids = [
     model.id,
@@ -512,6 +544,34 @@ const definitions: Record<ConfigurableApp, Definition> = {
       'env.ANTHROPIC_MODEL and the family aliases select explicit ModelBridge routes on the same source; Haiku also runs background tasks.',
       'With helper authentication, competing credentials, deprecated background model overrides and cloud-provider switches are disabled in settings. Restore puts their previous values back.',
       'Other settings, permissions, hooks, MCP servers and saved sign-ins stay untouched. User settings env values override shell values; project, managed or command-line settings may override this configuration. Restart Claude Code to apply.',
+    ],
+  },
+  vscode: {
+    configPath: (env, home) => vscodeConfigPath(env, home, 'stable'),
+    format: vscodeModelsFormat,
+    paths: [['modelbridge']],
+    entries: (model, { models, origin, key }) => [
+      {
+        path: ['modelbridge'],
+        value: vscodeProviderEntry(
+          model,
+          servableForApp('vscode', models),
+          origin,
+          key,
+        ),
+      },
+    ],
+    model: (value) => {
+      const ids = catalogIdsFromList(get(value, ['modelbridge', 'models']))
+      return ids[0] ?? null
+    },
+    catalogModels: (value) =>
+      catalogIdsFromList(get(value, ['modelbridge', 'models'])),
+    changes: [
+      'Adds a ModelBridge Custom Endpoint provider to VS Code chatLanguageModels.json with every available model routed to its best native API (/v1/responses, /v1/messages or /v1/chat/completions).',
+      "Sends this machine's 127.0.0.1-only key as an x-api-key request header (VS Code reserves apiKey for its own secret storage) and sets statefulResponses: false on Responses models for stateless gateway compatibility.",
+      'Places the selected model first in the ModelBridge provider list; pick it from the VS Code Chat model picker after applying.',
+      'Preserves other BYOK providers, comments and settings.json untouched. Restore removes only the ModelBridge provider entry.',
     ],
   },
   hermes: {
@@ -848,9 +908,18 @@ export class AppConfigurations {
     private readonly env: NodeJS.ProcessEnv = process.env,
     private readonly home: string = os.homedir(),
     private readonly claude?: ClaudeConfigurationIntegration,
+    private readonly vscode?: VsCodeConfigurationIntegration,
   ) {}
 
   configPath(app: ConfigurableApp): string {
+    if (app === 'vscode') {
+      const selected = this.vscode?.configPath()
+      if (selected) return selected
+      const stable = vscodeConfigPath(this.env, this.home, 'stable')
+      if (this.savedText(app, stable) !== null) return stable
+      const insiders = vscodeConfigPath(this.env, this.home, 'insiders')
+      return this.savedText(app, insiders) !== null ? insiders : stable
+    }
     const preferred = definitions[app].configPath(this.env, this.home)
     if (app !== 'opencode' || this.savedText(app, preferred) !== null)
       return preferred
@@ -942,11 +1011,16 @@ export class AppConfigurations {
       canRestore: !!saved,
       appliedAt: saved?.applied?.at ?? null,
       pathsStale:
-        app === 'claude-code'
-        && !!saved?.applied
-        && !!this.claude
-        && (saved.applied.helper !== claudeHelperCommand(this.claude.helper)
-          || saved.applied.origin !== this.claude.origin()),
+        (app === 'claude-code'
+          && !!saved?.applied
+          && !!this.claude
+          && (saved.applied.helper !== claudeHelperCommand(this.claude.helper)
+            || saved.applied.origin !== this.claude.origin()))
+        || (app === 'vscode'
+          && !!saved?.applied
+          && !!this.vscode
+          && !!saved.applied.origin
+          && saved.applied.origin !== this.vscode.origin()),
     }
     let value: unknown
     let credential: string | null | undefined
@@ -975,8 +1049,7 @@ export class AppConfigurations {
       saved?.applied && models ?
         models.find(
           (model) =>
-            model.id === saved.applied?.model
-            && model.protocols.includes(appProtocols[app]),
+            model.id === saved.applied?.model && supportsApp(app, model),
         )
       : undefined
     const missingModel = !!saved?.applied && !!models && !appliedModel
@@ -986,9 +1059,7 @@ export class AppConfigurations {
     if (configured && saved?.applied && models) {
       if (definition.catalogModels) {
         const written = new Set(definition.catalogModels(value))
-        const expected = servable(models, appProtocols[app]).map(
-          (model) => model.id,
-        )
+        const expected = servableForApp(app, models).map((model) => model.id)
         const expectedSet = new Set(expected)
         catalogAdded = expected.filter((id) => !written.has(id)).length
         catalogRemoved = [...written].filter(
@@ -1054,7 +1125,11 @@ export class AppConfigurations {
   ): AppConfigurationPreview {
     const definition = definitions[app]
     const model = options.models.find((item) => item.id === options.modelId)
-    if (!model?.protocols.includes(appProtocols[app]))
+    if (!supportsApp(app, model))
+      throw new Error(
+        `Choose an available model that ${appNames[app]} can use.`,
+      )
+    if (!model)
       throw new Error(
         `Choose an available model that ${appNames[app]} can use.`,
       )
@@ -1129,6 +1204,14 @@ export class AppConfigurations {
         )
       }
     }
+    if (app === 'vscode') {
+      warnings.push(
+        'VS Code BYOK custom endpoints power Chat, Agent mode, tools and MCP servers. Inline completions, semantic search and embeddings still require GitHub Copilot.',
+      )
+      warnings.push(
+        'Older VS Code versions may require enabling chat.agentHost.byokModels.enabled in VS Code settings.json. Models without advertised limits default to 128,000 context and 16,384 output tokens.',
+      )
+    }
     if (definition.format.lossy(before ?? ''))
       warnings.push(
         'This file uses JSON5-only syntax, so saving rewrites it as plain JSON. Comments and formatting are not kept; Restore brings back the values ModelBridge changed, not the comments.',
@@ -1168,6 +1251,10 @@ export class AppConfigurations {
       ...(app === 'claude-code' && options.claudeHelper ?
         {
           helper: claudeHelperCommand(options.claudeHelper),
+          origin: options.origin,
+        }
+      : app === 'vscode' ?
+        {
           origin: options.origin,
         }
       : {}),
@@ -1337,6 +1424,27 @@ export class AppConfigurations {
             'Claude models changed after the preview. Generate a fresh preview.',
           )
       }
+      if (app === 'vscode' && action === 'configure' && this.vscode) {
+        await this.vscode.verify()
+        if (prepared.origin !== this.vscode.origin())
+          throw new Error(
+            'VS Code gateway address changed after the preview. Generate a fresh preview.',
+          )
+        const models = servableForApp('vscode', this.vscode.models())
+        const written = new Set(
+          definitions.vscode.catalogModels?.(
+            definitions.vscode.format.read(prepared.content ?? ''),
+          ) ?? [],
+        )
+        if (
+          !models.some((item) => item.id === prepared.model)
+          || written.size !== models.length
+          || models.some((item) => !written.has(item.id))
+        )
+          throw new Error(
+            'Available models changed after the preview. Generate a fresh preview.',
+          )
+      }
       if (this.configPath(app) !== prepared.file)
         throw new Error(
           'The settings target changed after the preview. Nothing was overwritten; generate a fresh preview.',
@@ -1376,6 +1484,7 @@ export class AppConfigurations {
               fingerprint: prepared.fingerprint,
               ...(prepared.helper ?
                 { helper: prepared.helper, origin: prepared.origin }
+              : prepared.origin ? { origin: prepared.origin }
               : {}),
             },
           }),

@@ -158,6 +158,20 @@ export interface AvailableModel extends ModelCapabilities {
   premiumMultiplier?: number
 }
 
+// Prefers the model's native upstream protocol so multi-API clients like
+// VS Code avoid unnecessary gateway translation.
+export function preferredVsCodeProtocol(model: AvailableModel): Protocol {
+  if (
+    model.upstreamProtocol
+    && model.protocols.includes(model.upstreamProtocol)
+  )
+    return model.upstreamProtocol
+  if (model.protocols.includes(model.protocol)) return model.protocol
+  if (model.protocols.includes('responses')) return 'responses'
+  if (model.protocols.includes('messages')) return 'messages'
+  return 'chat-completions'
+}
+
 export function webSearchCandidates(source: Pick<Source, 'models'>) {
   return source.models.filter(
     (model) =>

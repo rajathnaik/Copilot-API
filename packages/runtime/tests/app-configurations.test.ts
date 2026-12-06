@@ -444,6 +444,8 @@ test.each([...configurableApps])(
         '{"agents":{"defaults":{"model":{"primary":"native/model"}}},"gateway":{"port":1234}}'
       : app === 'opencode' ?
         '{"model":"native/model","providers":{"native":{"name":"Native provider"}}}'
+      : app === 'vscode' ?
+        '[{"name":"Existing","vendor":"customendpoint","apiKey":"sk-existing","models":[{"id":"existing/model","name":"Existing","url":"https://example.invalid/v1/chat/completions"}]}]'
       : '{"env":{"ANTHROPIC_MODEL":"native-model","ANTHROPIC_API_KEY":"synthetic-native-key"},"theme":"light"}'
     fs.mkdirSync(path.dirname(file), { recursive: true })
     fs.writeFileSync(file, original)
@@ -465,16 +467,24 @@ test.each([...configurableApps])(
       : app === 'hermes' ? 'later_user_setting: keep\n'
       : ''
     const expected =
-      isYaml ?
-        parse(original + extra)
+      isYaml ? parse(original + extra)
+      : app === 'vscode' ?
+        [
+          ...(parse(original) as unknown[]),
+          { name: 'Later', vendor: 'customendpoint', models: [] },
+        ]
       : {
           ...(parse(original) as Record<string, unknown>),
           laterUserSetting: 'keep',
         }
     fs.writeFileSync(
       file,
-      isYaml ?
-        updated + extra
+      isYaml ? updated + extra
+      : app === 'vscode' ?
+        JSON.stringify([
+          ...(parse(updated) as unknown[]),
+          { name: 'Later', vendor: 'customendpoint', models: [] },
+        ])
       : JSON.stringify({
           ...(parse(updated) as Record<string, unknown>),
           laterUserSetting: 'keep',
