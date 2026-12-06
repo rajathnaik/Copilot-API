@@ -85,6 +85,8 @@ export function detectApp(
   if (agent.includes('codex')) return 'codex'
   if (agent.includes('claude-cli') || agent.includes('claude-code'))
     return 'claude-code'
+  if (agent.includes('vscode') || agent.includes('githubcopilotchat'))
+    return 'vscode'
   if (agent.includes('hermes')) return 'hermes'
   if (agent.includes('openclaw')) return 'openclaw'
   if (agent.includes('opencode')) return 'opencode'

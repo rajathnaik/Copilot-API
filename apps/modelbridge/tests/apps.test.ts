@@ -10,4 +10,5 @@ test('all supported harness profiles are configurable from the Apps tab', () => 
     })
   expect(usageAppLabels.deepseek).toBe('DeepSeek Harness')
   expect(usageAppLabels.opencode).toBe('OpenCode')
+  expect(usageAppLabels.vscode).toBe('VS Code')
 })

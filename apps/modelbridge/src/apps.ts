@@ -103,6 +103,7 @@ export const protocolPaths = {
 export const usageAppLabels: Record<UsageApp | 'unknown', string> = {
   codex: 'Codex',
   'claude-code': 'Claude Code',
+  vscode: 'VS Code',
   hermes: 'Hermes Agent',
   openclaw: 'OpenClaw',
   opencode: 'OpenCode',

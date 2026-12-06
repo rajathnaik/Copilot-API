@@ -865,6 +865,10 @@ test('requests are attributed to the calling app and summarized per app', async 
   expect(detectApp('Hermes', undefined, undefined)).toBe('hermes')
   expect(detectApp('deepseek', 'undici', undefined)).toBe('deepseek')
   expect(detectApp('opencode', undefined, undefined)).toBe('opencode')
+  expect(detectApp('vscode', undefined, undefined)).toBe('vscode')
+  expect(detectApp(undefined, 'GitHubCopilotChat/0.25.0', undefined)).toBe(
+    'vscode',
+  )
   expect(detectApp(undefined, 'opencode/2.1.2', undefined)).toBe('opencode')
   expect(
     detectApp(undefined, 'codex_cli_rs/0.50.0 (Windows 10.0)', undefined),
