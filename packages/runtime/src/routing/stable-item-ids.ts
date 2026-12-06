@@ -66,3 +66,33 @@ export function stabilizeResponseItemIds(
     stabilize(event, ids) ? 'changed' : 'unchanged',
   )
 }
+
+/**
+ * Copilot checks a replayed reasoning item's id against the one sealed in its
+ * `encrypted_content`, but clients cannot be relied on to keep that id: VS
+ * Code's custom endpoints replace it with their own `rs_byok_*` ids, and the
+ * streamed id above is the first event's rather than the sealed one. The
+ * encrypted payload alone identifies the item (Codex already omits the id), so
+ * replayed encrypted reasoning is forwarded without it.
+ */
+export function withoutReplayedReasoningIds(
+  payload: Record<string, unknown>,
+): Record<string, unknown> {
+  const input = payload.input
+  if (!Array.isArray(input)) return payload
+  let changed = false
+  const next = input.map((item: unknown) => {
+    if (
+      !isRecord(item)
+      || item.type !== 'reasoning'
+      || !('id' in item)
+      || typeof item.encrypted_content !== 'string'
+      || !item.encrypted_content
+    )
+      return item
+    changed = true
+    const { id: _id, ...rest } = item
+    return rest
+  })
+  return changed ? { ...payload, input: next } : payload
+}

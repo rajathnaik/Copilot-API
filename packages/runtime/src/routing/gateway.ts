@@ -40,7 +40,10 @@ import { meteredFetch, type UpstreamUsage } from '../usage/usage-meter'
 import { withStreamTimeouts } from '../sources/stream-timeouts'
 import { classifyNetworkFailure } from '../sources/network-failure'
 import { defaultSseKeepaliveMs, withSseKeepalive } from './sse-lines'
-import { stabilizeResponseItemIds } from './stable-item-ids'
+import {
+  stabilizeResponseItemIds,
+  withoutReplayedReasoningIds,
+} from './stable-item-ids'
 import {
   unnamedClientLabel,
   usageApps,
@@ -321,6 +324,7 @@ export function createGateway(
             protocol === 'messages' ?
               messagesToResponsesRequest(body, model)
             : chatToResponsesRequest(body, model)
+          : protocol === 'responses' ? withoutReplayedReasoningIds(body)
           : body),
           model: model.id,
         }
