@@ -30,6 +30,16 @@ To build the unsigned Windows development installer locally, I run
 candidate, not a verified production release; installation/upgrade/uninstall
 and the real two-machine acceptance test are still pending.
 
+## Unreleased: Claude Code setup
+
+The current source adds native/npm Claude Code discovery, refreshed Windows
+PATH checks, manual executable selection, and desktop credential-helper setup.
+Preview, stale-path/model checks and restore preserve unrelated settings.
+Native Messages routes retain Claude's beta/version headers across remote hops
+without forwarding client credentials. These changes are not in the published
+0.1.11 installer. See [Claude Code setup and tool availability](CLAUDE-CODE.md)
+for the CLI commands, configuration details and integration limits.
+
 ## What's new in 0.1.11: Codex deferred tool search & 256k / full-context variants
 
 - **Deferred MCP tool loading (`supports_search_tool: true`).** ModelBridge's
