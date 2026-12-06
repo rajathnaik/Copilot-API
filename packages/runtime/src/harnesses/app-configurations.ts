@@ -17,6 +17,15 @@ import type { AvailableModel, Credentials, Protocol } from '../contracts'
 import { atomicWrite, readOptional } from '../credentials/vault'
 import { hash } from './codex-config'
 import {
+  claudeAuthOverrides,
+  claudeFamilies,
+  claudeHelperCommand,
+  claudeProviderSwitches,
+  type ClaudeCredentialHelper,
+} from './claude-config'
+export { claudeHelperCommand } from './claude-config'
+export type { ClaudeCredentialHelper } from './claude-config'
+import {
   deepseekCredential,
   deepseekEntries,
   deepseekFiles,
@@ -58,6 +67,16 @@ const appNames: Record<ConfigurableApp, string> = {
 
 const PROVIDER = 'modelbridge'
 const APP_HEADER = 'x-modelbridge-app'
+const claudeLegacyPaths = [
+  'ANTHROPIC_BASE_URL',
+  'ANTHROPIC_AUTH_TOKEN',
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_MODEL',
+  'ANTHROPIC_DEFAULT_OPUS_MODEL',
+  'ANTHROPIC_DEFAULT_SONNET_MODEL',
+  'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+  'ANTHROPIC_CUSTOM_HEADERS',
+].map((name) => ['env', name])
 
 type KeyPath = string[]
 type Entry = { path: KeyPath; value: unknown }
@@ -84,6 +103,8 @@ const savedSchema = z.object({
       model: z.string(),
       at: z.string(),
       fingerprint: z.string(),
+      helper: z.string().optional(),
+      origin: z.string().optional(),
     })
     .nullable(),
 })
@@ -104,6 +125,8 @@ export interface AppConfigurationStatus {
   // Models added or removed relative to the app's configured model list.
   catalogAdded: number
   catalogRemoved: number
+  // The credential helper's executable/data directory or gateway moved.
+  pathsStale?: boolean
   canRestore: boolean
   model: string | null
   appliedAt: string | null
@@ -127,6 +150,14 @@ export interface AppConfigureOptions {
   // Gateway origin without /v1, for example http://127.0.0.1:4321.
   origin: string
   key: string
+  claudeHelper?: ClaudeCredentialHelper
+}
+
+export interface ClaudeConfigurationIntegration {
+  helper: ClaudeCredentialHelper
+  verify: () => Promise<void>
+  models: () => AvailableModel[]
+  origin: () => string
 }
 
 interface Format {
@@ -335,15 +366,28 @@ function family(
         && item.id.toLowerCase().includes(word),
     )
     .sort(byVersion)
-  return (
-    candidates.find((item) => item.sourceId === model.sourceId)
-    ?? candidates[0]
-    ?? model
-  ).id
+  return (candidates.find((item) => item.sourceId === model.sourceId) ?? model)
+    .id
 }
 
 const servable = (models: AvailableModel[], protocol: Protocol) =>
   models.filter((model) => model.protocols.includes(protocol))
+
+function claudeLimits(model: AvailableModel, models: AvailableModel[]) {
+  const ids = [
+    model.id,
+    ...claudeFamilies.map((word) => family(model, models, word)),
+  ]
+  const routes = models.filter((item) => ids.includes(item.id))
+  return {
+    context: String(
+      Math.min(...routes.map((item) => item.contextWindow ?? 200_000)),
+    ),
+    output: String(
+      Math.min(...routes.map((item) => item.maxOutputTokens ?? 8_192)),
+    ),
+  }
+}
 
 const catalogIdsFromList = (list: unknown): string[] =>
   Array.isArray(list) ?
@@ -386,19 +430,60 @@ const definitions: Record<ConfigurableApp, Definition> = {
       ),
     format: jsonFormat,
     paths: [
-      'ANTHROPIC_BASE_URL',
-      'ANTHROPIC_AUTH_TOKEN',
-      'ANTHROPIC_API_KEY',
-      'ANTHROPIC_MODEL',
-      'ANTHROPIC_DEFAULT_OPUS_MODEL',
-      'ANTHROPIC_DEFAULT_SONNET_MODEL',
-      'ANTHROPIC_DEFAULT_HAIKU_MODEL',
-      'ANTHROPIC_CUSTOM_HEADERS',
-    ].map((name) => ['env', name]),
-    entries: (model, { models, origin, key }) => [
+      ['apiKeyHelper'],
+      ...[
+        'ANTHROPIC_BASE_URL',
+        'ANTHROPIC_AUTH_TOKEN',
+        'ANTHROPIC_API_KEY',
+        'ANTHROPIC_MODEL',
+        'ANTHROPIC_DEFAULT_OPUS_MODEL',
+        'ANTHROPIC_DEFAULT_SONNET_MODEL',
+        'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+        'ANTHROPIC_DEFAULT_FABLE_MODEL',
+        'ANTHROPIC_CUSTOM_HEADERS',
+        'CLAUDE_CODE_MAX_CONTEXT_TOKENS',
+        'CLAUDE_CODE_MAX_OUTPUT_TOKENS',
+        ...claudeProviderSwitches,
+        ...claudeAuthOverrides,
+      ].map((name) => ['env', name]),
+    ],
+    entries: (model, { models, origin, key, claudeHelper }) => [
+      {
+        path: ['apiKeyHelper'],
+        value: claudeHelper ? claudeHelperCommand(claudeHelper) : undefined,
+      },
       { path: ['env', 'ANTHROPIC_BASE_URL'], value: origin },
-      { path: ['env', 'ANTHROPIC_AUTH_TOKEN'], value: key },
-      { path: ['env', 'ANTHROPIC_API_KEY'], value: undefined },
+      { path: ['env', 'ANTHROPIC_AUTH_TOKEN'], value: claudeHelper ? '' : key },
+      {
+        path: ['env', 'ANTHROPIC_API_KEY'],
+        value: claudeHelper ? '' : undefined,
+      },
+      ...(claudeHelper ?
+        [
+          ...claudeAuthOverrides
+            .filter(
+              (name) =>
+                name !== 'ANTHROPIC_AUTH_TOKEN' && name !== 'ANTHROPIC_API_KEY',
+            )
+            .map((name) => ({ path: ['env', name], value: '' })),
+          ...claudeProviderSwitches.map((name) => ({
+            path: ['env', name],
+            value: '0',
+          })),
+          {
+            path: ['env', 'CLAUDE_CODE_MAX_CONTEXT_TOKENS'],
+            value: claudeLimits(model, models).context,
+          },
+          {
+            path: ['env', 'ANTHROPIC_DEFAULT_FABLE_MODEL'],
+            value: family(model, models, 'fable'),
+          },
+          {
+            path: ['env', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS'],
+            value: claudeLimits(model, models).output,
+          },
+        ]
+      : []),
       { path: ['env', 'ANTHROPIC_MODEL'], value: model.id },
       {
         path: ['env', 'ANTHROPIC_DEFAULT_OPUS_MODEL'],
@@ -423,10 +508,10 @@ const definitions: Record<ConfigurableApp, Definition> = {
     },
     changes: [
       'env.ANTHROPIC_BASE_URL points Claude Code at the local ModelBridge gateway.',
-      'env.ANTHROPIC_AUTH_TOKEN holds this machine’s local key, which only works on 127.0.0.1. Your remote host key is never written.',
-      'env.ANTHROPIC_MODEL and the opus/sonnet/haiku aliases select ModelBridge models; haiku also runs background tasks.',
-      'env.ANTHROPIC_API_KEY is removed while ModelBridge is active so it cannot override the token. Restore puts it back.',
-      'Other settings stay untouched. Shell environment variables still win over settings.json; restart Claude Code to apply.',
+      "Uses only this machine's local credential. With the desktop helper, apiKeyHelper retrieves it on demand without embedding a fixed key.",
+      'env.ANTHROPIC_MODEL and the family aliases select explicit ModelBridge routes on the same source; Haiku also runs background tasks.',
+      'With helper authentication, competing credentials, deprecated background model overrides and cloud-provider switches are disabled in settings. Restore puts their previous values back.',
+      'Other settings, permissions, hooks, MCP servers and saved sign-ins stay untouched. User settings env values override shell values; project, managed or command-line settings may override this configuration. Restart Claude Code to apply.',
     ],
   },
   hermes: {
@@ -704,6 +789,8 @@ interface Prepared extends FileChange {
   originals: Original[]
   model: string
   fingerprint: string
+  helper?: string
+  origin?: string
 }
 
 function verifyFile(change: FileChange) {
@@ -760,6 +847,7 @@ export class AppConfigurations {
     private readonly credentials: Credentials,
     private readonly env: NodeJS.ProcessEnv = process.env,
     private readonly home: string = os.homedir(),
+    private readonly claude?: ClaudeConfigurationIntegration,
   ) {}
 
   configPath(app: ConfigurableApp): string {
@@ -808,6 +896,26 @@ export class AppConfigurations {
     return hash(JSON.stringify(fields))
   }
 
+  private fingerprintMatches(
+    app: ConfigurableApp,
+    value: unknown,
+    applied: NonNullable<Saved['applied']>,
+    credential?: string | null,
+  ) {
+    if (this.fingerprint(app, value, credential) === applied.fingerprint)
+      return true
+    // The fixed-key Claude adapter owned fewer paths before helper setup.
+    return (
+      app === 'claude-code'
+      && !applied.helper
+      && hash(
+        JSON.stringify(
+          claudeLegacyPaths.map((keys) => get(value, keys) ?? null),
+        ),
+      ) === applied.fingerprint
+    )
+  }
+
   private credentialFile(app: ConfigurableApp) {
     const target = definitions[app].credential?.(this.env, this.home)
     if (!target) return undefined
@@ -833,6 +941,12 @@ export class AppConfigurations {
       exists: text !== null,
       canRestore: !!saved,
       appliedAt: saved?.applied?.at ?? null,
+      pathsStale:
+        app === 'claude-code'
+        && !!saved?.applied
+        && !!this.claude
+        && (saved.applied.helper !== claudeHelperCommand(this.claude.helper)
+          || saved.applied.origin !== this.claude.origin()),
     }
     let value: unknown
     let credential: string | null | undefined
@@ -856,7 +970,7 @@ export class AppConfigurations {
       !!saved?.applied
       && (app !== 'opencode'
         || definition.configPath(this.env, this.home) === configPath)
-      && this.fingerprint(app, value, credential) === saved.applied.fingerprint
+      && this.fingerprintMatches(app, value, saved.applied, credential)
     const appliedModel =
       saved?.applied && models ?
         models.find(
@@ -889,6 +1003,13 @@ export class AppConfigurations {
             !== family(appliedModel, models, 'sonnet')
           || get(value, ['env', 'ANTHROPIC_DEFAULT_HAIKU_MODEL'])
             !== family(appliedModel, models, 'haiku')
+          || (!!this.claude
+            && (get(value, ['env', 'ANTHROPIC_DEFAULT_FABLE_MODEL'])
+              !== family(appliedModel, models, 'fable')
+              || get(value, ['env', 'CLAUDE_CODE_MAX_CONTEXT_TOKENS'])
+                !== claudeLimits(appliedModel, models).context
+              || get(value, ['env', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS'])
+                !== claudeLimits(appliedModel, models).output))
       }
     }
     return {
@@ -946,6 +1067,8 @@ export class AppConfigurations {
         'OpenCode now prefers another settings file. Restore the previously managed file before setting up ModelBridge again.',
       )
     const { before, value } = this.read(app, configPath)
+    if (app === 'claude-code' && this.claude)
+      options = { ...options, claudeHelper: this.claude.helper }
     const entries = definition.entries(model, options)
     const companion = this.credentialFile(app)
     let credential: Prepared['credential']
@@ -972,6 +1095,40 @@ export class AppConfigurations {
     for (const entry of entries)
       content = setPath(definition.format, content, entry.path, entry.value)
     const warnings: string[] = []
+    if (app === 'claude-code') {
+      for (const word of claudeFamilies.filter(
+        (word) => word !== 'fable' || options.claudeHelper,
+      ))
+        if (
+          !options.models.some(
+            (item) =>
+              item.sourceId === model.sourceId
+              && item.protocols.includes('messages')
+              && item.id.toLowerCase().includes(word),
+          )
+        )
+          warnings.push(
+            `No ${word} model is available on this source. That alias uses the selected model; requests never switch accounts automatically.`,
+          )
+      if (options.claudeHelper) {
+        const overridden: string[] = [
+          ...claudeAuthOverrides,
+          ...claudeProviderSwitches,
+        ].filter((name) => get(value, ['env', name]) || this.env[name])
+        if (get(value, ['apiKeyHelper']) !== undefined)
+          overridden.push('apiKeyHelper')
+        if (overridden.length)
+          warnings.push(
+            `Replaces competing setup values: ${overridden.join(', ')}. Restore preserves their original settings-file values; your shell is not changed.`,
+          )
+        warnings.push(
+          'This config targets native Claude Code on this machine, not WSL or SSH. Built-in Chrome and computer-use integrations require eligible Anthropic sign-in; tool permissions are not granted by this setup.',
+        )
+        warnings.push(
+          'Context and output caps use the smallest advertised limit among the default and family aliases, with conservative 200,000/8,192-token bounds when limits are unknown. This avoids assuming a 1M context window for source-qualified IDs.',
+        )
+      }
+    }
     if (definition.format.lossy(before ?? ''))
       warnings.push(
         'This file uses JSON5-only syntax, so saving rewrites it as plain JSON. Comments and formatting are not kept; Restore brings back the values ModelBridge changed, not the comments.',
@@ -1008,6 +1165,12 @@ export class AppConfigurations {
         definition.format.read(content),
         companion ? options.key : undefined,
       ),
+      ...(app === 'claude-code' && options.claudeHelper ?
+        {
+          helper: claudeHelperCommand(options.claudeHelper),
+          origin: options.origin,
+        }
+      : {}),
     })
   }
 
@@ -1097,8 +1260,12 @@ export class AppConfigurations {
         warnings:
           (
             saved.applied
-            && this.fingerprint(app, currentValue, companion?.value)
-              !== saved.applied.fingerprint
+            && !this.fingerprintMatches(
+              app,
+              currentValue,
+              saved.applied,
+              companion?.value,
+            )
           ) ?
             [
               'Restoring replaces settings changed outside ModelBridge. Review those changes below before confirming.',
@@ -1133,6 +1300,43 @@ export class AppConfigurations {
     this.writing = true
     try {
       const { app, action } = prepared.preview
+      if (app === 'claude-code' && action === 'configure' && this.claude) {
+        await this.claude.verify()
+        if (
+          prepared.helper !== claudeHelperCommand(this.claude.helper)
+          || prepared.origin !== this.claude.origin()
+        )
+          throw new Error(
+            'Claude helper or gateway paths changed after the preview. Generate a fresh preview.',
+          )
+        const models = this.claude.models()
+        const model = models.find(
+          (item) =>
+            item.id === prepared.model && item.protocols.includes('messages'),
+        )
+        if (
+          !model
+          || claudeFamilies.some(
+            (word) =>
+              get(definitions[app].format.read(prepared.content ?? ''), [
+                'env',
+                `ANTHROPIC_DEFAULT_${word.toUpperCase()}_MODEL`,
+              ]) !== family(model, models, word),
+          )
+          || (model
+            && (get(definitions[app].format.read(prepared.content ?? ''), [
+              'env',
+              'CLAUDE_CODE_MAX_CONTEXT_TOKENS',
+            ]) !== claudeLimits(model, models).context
+              || get(definitions[app].format.read(prepared.content ?? ''), [
+                'env',
+                'CLAUDE_CODE_MAX_OUTPUT_TOKENS',
+              ]) !== claudeLimits(model, models).output))
+        )
+          throw new Error(
+            'Claude models changed after the preview. Generate a fresh preview.',
+          )
+      }
       if (this.configPath(app) !== prepared.file)
         throw new Error(
           'The settings target changed after the preview. Nothing was overwritten; generate a fresh preview.',
@@ -1170,6 +1374,9 @@ export class AppConfigurations {
               model: prepared.model,
               at: new Date().toISOString(),
               fingerprint: prepared.fingerprint,
+              ...(prepared.helper ?
+                { helper: prepared.helper, origin: prepared.origin }
+              : {}),
             },
           }),
         )
