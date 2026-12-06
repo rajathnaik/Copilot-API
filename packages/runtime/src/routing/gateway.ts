@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
+import { applyAnthropicHeaders } from '../providers/anthropic-headers'
 import { Hono, type Context } from 'hono'
 
 import { bodyLimit } from 'hono/body-limit'
@@ -306,6 +307,13 @@ export function createGateway(
             app,
           }))
       const upstreamProtocol: Protocol = mode === 'hub' ? 'responses' : protocol
+      const messageHeaders =
+        protocol === 'messages' && upstreamProtocol === 'messages' ?
+          {
+            beta: context.req.header('anthropic-beta'),
+            version: context.req.header('anthropic-version'),
+          }
+        : undefined
       let response: Response
       try {
         const payload = {
@@ -320,7 +328,7 @@ export function createGateway(
           // Copilot applies the deadline per upstream request because one
           // proxied web-search turn can span several requests.
           response =
-            mode === 'native' && protocol !== 'responses' ?
+            mode !== 'hub' && protocol !== 'responses' ?
               await sources.copilot.forwardNative(
                 source,
                 protocol,
@@ -328,6 +336,7 @@ export function createGateway(
                 context.req.raw.signal,
                 conversation,
                 report,
+                messageHeaders,
               )
             : await sources.copilot.forward(
                 source,
@@ -343,6 +352,7 @@ export function createGateway(
             upstreamProtocol,
             sourceKey,
           )
+          applyAnthropicHeaders(headersForSource, messageHeaders)
           if (conversation) headersForSource.set('session_id', conversation)
           if (source.kind === 'remote') {
             const name = options.clientName?.()
