@@ -75,13 +75,16 @@ async function harnessPreview(
         }
       ),
     )
-  } else
+  } else {
+    if (app === 'claude-code' && !restore)
+      await context.call('modelbridge:claude-discover')
     preview = await context.call(
       restore ?
         'modelbridge:app-config-restore'
       : 'modelbridge:app-config-preview',
       restore ? app : { app, modelId: required(input.flags, 'model') },
     )
+  }
   if (!input.flags.apply) return preview
   // --apply --yes explicitly approves exactly the freshly generated preview.
   const id = z.object({ id: z.string().uuid() }).parse(preview).id
@@ -95,6 +98,20 @@ async function harnessPreview(
 }
 
 export const commands: Command[] = [
+  action(
+    'claude discover',
+    'claude discover',
+    'Discover and verify native or npm Claude Code installations.',
+    'modelbridge:claude-discover',
+  ),
+  action(
+    'claude select',
+    'claude select <absolute-path>',
+    'Verify Claude Code at a native executable or npm cli.js path.',
+    'modelbridge:claude-select-path',
+    ({ args }) => args[0],
+    { arguments: 1 },
+  ),
   action(
     'status',
     'status',

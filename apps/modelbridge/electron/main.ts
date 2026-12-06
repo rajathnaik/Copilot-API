@@ -60,6 +60,12 @@ import { AppState, credentialsFile } from './state'
 import { TunnelProcess } from './devtunnel-process'
 import { TunnelWatchdog } from './tunnel-watchdog'
 import { codexConfigPath, discoverCodex, inspectCodex } from './codex-discovery'
+import {
+  discoverClaude,
+  inspectClaude,
+  type ClaudeInstallation,
+} from './claude-discovery'
+import { verifyClaudeCredential } from './claude-credential'
 import { createDiagnosticsLog, describeError } from './diagnostics'
 import {
   copyProfile,
@@ -261,7 +267,33 @@ async function initialize(): Promise<void> {
     state.vault,
     helper,
   )
-  const appConfigurations = new AppConfigurations(state.vault)
+  let claudeInstallation: ClaudeInstallation | null = null
+  const verifyClaude = async () => {
+    if (!claudeInstallation)
+      throw new Error(
+        'Discover or select a supported Claude Code installation first.',
+      )
+    try {
+      claudeInstallation = await inspectClaude(claudeInstallation.executable)
+    } catch {
+      claudeInstallation = null
+      throw new Error(
+        'The selected Claude Code installation is no longer usable. Discover or select it again.',
+      )
+    }
+    await verifyClaudeCredential(helper, state.vault.get('local-access'))
+  }
+  const appConfigurations = new AppConfigurations(
+    state.vault,
+    undefined,
+    undefined,
+    {
+      helper,
+      verify: verifyClaude,
+      models: () => sources.models(),
+      origin: () => `http://127.0.0.1:${local.port}`,
+    },
+  )
   let codexVerified = false
   let sharingBusy = false
   const sourceHealth = new Map<string, SourceHealth>()
@@ -547,6 +579,51 @@ async function initialize(): Promise<void> {
     return snapshot()
   })
   handle('modelbridge:codex-status', () => codex.status(sources.models()))
+  handle('modelbridge:claude-discover', async () => {
+    const found = await discoverClaude()
+    if (
+      claudeInstallation
+      && !found.installations.some(
+        (item) => item.executable === claudeInstallation?.executable,
+      )
+    ) {
+      try {
+        found.installations.unshift(
+          await inspectClaude(claudeInstallation.executable),
+        )
+      } catch {
+        found.warnings.push(
+          'The previously selected Claude Code installation is no longer usable.',
+        )
+        claudeInstallation = null
+      }
+    }
+    claudeInstallation ??= found.installations[0] ?? null
+    return found
+  })
+  handle('modelbridge:claude-select', async () => {
+    if (!window) throw new Error('ModelBridge main window is not available.')
+    const selected = await dialog.showOpenDialog(window, {
+      title: 'Select native Claude Code or the npm cli.js entry point',
+      properties: ['openFile'],
+      filters: [
+        {
+          name: 'Claude Code executable or npm entry',
+          extensions: ['exe', 'js'],
+        },
+      ],
+    })
+    if (selected.canceled || !selected.filePaths[0])
+      throw new Error(
+        'Claude Code executable selection was cancelled. No settings were changed.',
+      )
+    claudeInstallation = await inspectClaude(selected.filePaths[0])
+    return claudeInstallation
+  })
+  handle('modelbridge:claude-select-path', async (input) => {
+    claudeInstallation = await inspectClaude(z.string().min(1).parse(input))
+    return claudeInstallation
+  })
   handle('modelbridge:codex-discover', async () => {
     const found = await discoverCodex()
     codexVerified = codexVerified || found.installations.length > 0
@@ -887,6 +964,10 @@ async function initialize(): Promise<void> {
       .object({ app: configurableAppSchema, modelId: z.string().min(1) })
       .strict()
       .parse(input)
+    if (target === 'claude-code' && !claudeInstallation)
+      throw new Error(
+        'Discover or select a supported Claude Code installation first.',
+      )
     return appConfigurations.preview(target, {
       modelId,
       models: sources.models(),

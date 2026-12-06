@@ -82,6 +82,9 @@ test.skipIf(
       DSH_HOME: path.join(directory, 'dsh-home'),
     }
     delete env.ELECTRON_RUN_AS_NODE
+    // The fixture supplies only --version; never discover or run the user's Claude profile.
+    const claude = path.join(directory, 'claude.exe')
+    fs.writeFileSync(claude, '')
     fs.writeFileSync(
       path.join(directory, 'package.json'),
       JSON.stringify({
@@ -97,10 +100,15 @@ test.skipIf(
       const fs = require('node:fs')
       const cp = require('node:child_process')
       const { EventEmitter } = require('node:events')
-      const [main, appPath, directory] = ${JSON.stringify([main, process.cwd(), directory])}
+      const [main, appPath, directory, claude] = ${JSON.stringify([main, process.cwd(), directory, claude])}
       const execFile = cp.execFile
       cp.execFile = (file, args, options, callback) => {
+        if (file === claude && args.join(' ') === '--version') {
+          setImmediate(() => callback(null, '2.1.336 (Claude Code)\\n', ''))
+          return new EventEmitter()
+        }
         if (args.includes('--modelbridge-credential')
+          || (file.toLowerCase().endsWith('cmd.exe') && args.join(' ').includes('--modelbridge-credential'))
           || (file === process.env.MODELBRIDGE_TEST_CODEX && args.join(' ') === '--version'))
           return execFile(file, args, options, callback)
         setImmediate(() => callback(new Error('No external services in isolated CLI tests.')))
@@ -201,6 +209,7 @@ test.skipIf(
         ),
       ).rejects.toThrow('authentication')
       for (const app of configurableApps) {
+        if (app === 'claude-code') await invoke(['claude', 'select', claude])
         const preview = await invoke([
           'apps',
           'setup',

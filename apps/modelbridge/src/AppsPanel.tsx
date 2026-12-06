@@ -18,6 +18,7 @@ import {
 import { gatewayBase, type PlaygroundPreset } from './Playground'
 import { curlSnippet, probeRequest, pythonSnippet } from './chat-protocol'
 import type { AppStatus, Result } from './types'
+import type { ClaudeInstallation } from '../electron/claude-discovery'
 
 export type TryPreset = Omit<PlaygroundPreset, 'nonce'>
 
@@ -210,6 +211,7 @@ function HarnessSetup({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
+  const [installReady, setInstallReady] = useState(app !== 'claude-code')
   async function run<T>(
     operation: () => Promise<Result<T>>,
     accept: (value: T) => void,
@@ -248,6 +250,7 @@ function HarnessSetup({
     )
   const label =
     state?.error ? 'Unreadable'
+    : state?.pathsStale ? 'Paths out of date'
     : state?.missingModel ? 'Model unavailable'
     : state?.configured && state.catalogStale ? 'Models out of date'
     : state?.configured ? 'Uses ModelBridge'
@@ -257,6 +260,9 @@ function HarnessSetup({
   return (
     <div className="app-card">
       <h3>Set up {info.name}</h3>
+      {app === 'claude-code' && (
+        <ClaudeInstallationPicker onReady={setInstallReady} />
+      )}
       {error && (
         <div role="alert" className="error">
           {error}
@@ -271,6 +277,7 @@ function HarnessSetup({
               || state?.missingModel
               || state?.externalEdit
               || state?.catalogStale
+              || state?.pathsStale
             ) ?
               'near'
             : state?.configured ? 'ok'
@@ -286,6 +293,12 @@ function HarnessSetup({
           overwrites a file it cannot read.
         </div>
       )}
+      {state?.pathsStale && (
+        <div className="notice warn" role="status">
+          ModelBridge&apos;s executable, data folder or gateway address moved.
+          Preview and apply to refresh Claude Code&apos;s credential helper.
+        </div>
+      )}
       {state?.missingModel ?
         <div className="notice warn" role="status">
           The default model ModelBridge set is no longer available. Choose
@@ -297,7 +310,7 @@ function HarnessSetup({
           <div className="actions">
             <button
               className="primary"
-              disabled={busy || !selected}
+              disabled={busy || !selected || !installReady}
               onClick={() => {
                 setDone('')
                 void run(
@@ -349,7 +362,10 @@ function HarnessSetup({
             ))}
           </select>
         </label>
-        <button className="primary" disabled={busy || !selected}>
+        <button
+          className="primary"
+          disabled={busy || !selected || !installReady}
+        >
           {state?.configured ? 'Preview update' : 'Preview changes'}
         </button>
         <button
@@ -402,7 +418,9 @@ function HarnessSetup({
           <div className="actions">
             <button
               className="primary"
-              disabled={busy}
+              disabled={
+                busy || (preview.action === 'configure' && !installReady)
+              }
               onClick={() =>
                 void run(
                   () => window.modelbridge.applyAppConfig(preview.id),
@@ -427,6 +445,115 @@ function HarnessSetup({
         </div>
       )}
     </div>
+  )
+}
+
+export function ClaudeInstallationPicker({
+  onReady,
+}: {
+  onReady: (ready: boolean) => void
+}) {
+  const [installations, setInstallations] = useState<ClaudeInstallation[]>([])
+  const [selected, setSelected] = useState('')
+  const [warnings, setWarnings] = useState<string[]>([])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function discover() {
+    setBusy(true)
+    setError('')
+    onReady(false)
+    try {
+      const result = await window.modelbridge.discoverClaude()
+      if (!result.ok) throw new Error(result.error)
+      setInstallations(result.value.installations)
+      setWarnings(result.value.warnings)
+      const installation =
+        result.value.installations.find((item) => item.executable === selected)
+        ?? result.value.installations[0]
+      if (installation) {
+        const verified = await window.modelbridge.selectClaudePath(
+          installation.executable,
+        )
+        if (!verified.ok) throw new Error(verified.error)
+        setSelected(installation.executable)
+      } else setSelected('')
+      onReady(!!installation)
+    } catch (reason) {
+      setError(failure(reason, 'Claude Code discovery failed.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  useEffect(() => {
+    void discover()
+  }, []) // Discover only when this setup view opens.
+  async function select(executable?: string) {
+    setBusy(true)
+    setError('')
+    onReady(false)
+    try {
+      const result =
+        executable ?
+          await window.modelbridge.selectClaudePath(executable)
+        : await window.modelbridge.selectClaude()
+      if (!result.ok) throw new Error(result.error)
+      setInstallations((items) => [
+        ...items.filter((item) => item.executable !== result.value.executable),
+        result.value,
+      ])
+      setSelected(result.value.executable)
+      onReady(true)
+    } catch (reason) {
+      setError(failure(reason, 'Claude Code selection failed.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <fieldset disabled={busy} className="claude-installation">
+      <legend>Claude Code installation</legend>
+      <div className="actions">
+        <label>
+          Executable
+          <select
+            value={selected}
+            title={selected || undefined}
+            onChange={(event) => void select(event.target.value)}
+          >
+            {!selected && (
+              <option value="">{busy ? 'Discovering...' : 'Not found'}</option>
+            )}
+            {installations.map((item) => (
+              <option key={item.executable} value={item.executable}>
+                {item.executable.split(/[\\/]/u).at(-1)} / {item.version} (
+                {item.kind})
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="button" onClick={() => void discover()}>
+          Recheck
+        </button>
+        <button type="button" onClick={() => void select()}>
+          Select executable
+        </button>
+      </div>
+      {selected && (
+        <p>
+          <code>{selected}</code>
+        </p>
+      )}
+      {error && (
+        <div className="error" role="alert">
+          {error}
+        </div>
+      )}
+      {warnings.map((warning) => (
+        <div className="notice warn" role="status" key={warning}>
+          {warning}
+        </div>
+      ))}
+    </fieldset>
   )
 }
 
@@ -514,6 +641,14 @@ async function configured(info: AppInfo): Promise<string> {
   const result = await window.modelbridge.appConfigStatus(info.id)
   if (!result.ok) throw new Error(result.error)
   if (result.value.error) throw new Error(result.value.error)
+  if (
+    result.value.pathsStale
+    || result.value.missingModel
+    || result.value.catalogStale
+  )
+    throw new Error(
+      'Settings need an update. Review and apply a fresh setup preview.',
+    )
   if (!result.value.configured)
     throw new Error(
       result.value.externalEdit ?

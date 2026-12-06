@@ -21,6 +21,7 @@ import type {
   PremiumLimits,
 } from '@modelbridge/runtime/limits'
 import type { CodexInstallation } from '../electron/codex-discovery'
+import type { ClaudeInstallation } from '../electron/claude-discovery'
 import type { UpdateState } from '../electron/updates'
 import type { TunnelHealth } from '../electron/tunnel-watchdog'
 import type { TunnelHealthSettings } from '@modelbridge/runtime/contracts'
@@ -148,6 +149,11 @@ export interface ModelBridgeAPI {
   refreshSource(sourceId: string): Promise<Result<AppStatus>>
   refreshAllSources(): Promise<Result<AppStatus>>
   codexStatus(): Promise<Result<CodexConfigurationStatus>>
+  discoverClaude(): Promise<
+    Result<{ installations: ClaudeInstallation[]; warnings: string[] }>
+  >
+  selectClaude(): Promise<Result<ClaudeInstallation>>
+  selectClaudePath(executable: string): Promise<Result<ClaudeInstallation>>
   discoverCodex(): Promise<
     Result<{ installations: CodexInstallation[]; warnings: string[] }>
   >

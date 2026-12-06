@@ -25,6 +25,8 @@ const sample = {
   limits: {},
 }
 const examples: Record<string, string[]> = {
+  'claude discover': [],
+  'claude select': ['C:\\Tools\\claude.exe'],
   status: [],
   models: [],
   'models refresh': [],
@@ -154,7 +156,7 @@ test('CLI harness setup and restore keep the exact fresh preview and request con
       return Promise.resolve(sample)
     },
   }
-  for (const app of ['codex', 'opencode'])
+  for (const app of ['codex', 'opencode', 'claude-code'])
     for (const action of ['setup', 'restore']) {
       const args = ['apps', action, app, '--apply', '--yes']
       if (action === 'setup') args.push('--model', 'exact/model')
@@ -166,7 +168,25 @@ test('CLI harness setup and restore keep the exact fresh preview and request con
     calls
       .filter((item) => item.channel.endsWith('-apply'))
       .map((item) => item.value),
-  ).toEqual([id, id, { id, app: 'opencode' }, { id, app: 'opencode' }])
+  ).toEqual([
+    id,
+    id,
+    { id, app: 'opencode' },
+    { id, app: 'opencode' },
+    { id, app: 'claude-code' },
+    { id, app: 'claude-code' },
+  ])
+  expect(
+    calls.some((item) => item.channel === 'modelbridge:claude-discover'),
+  ).toBe(true)
+  await parseCommand(['claude', 'select', 'C:\\Tools\\claude.exe']).execute(
+    context,
+    async () => {},
+  )
+  expect(calls.at(-1)).toEqual({
+    channel: 'modelbridge:claude-select-path',
+    value: 'C:\\Tools\\claude.exe',
+  })
   await parseCommand(['apps', 'status', 'codex']).execute(
     context,
     async () => {},
