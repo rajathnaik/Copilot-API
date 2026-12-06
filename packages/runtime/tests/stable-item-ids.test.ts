@@ -181,3 +181,64 @@ test('the gateway gives Codex stable Responses item ids from any source', async 
   expect(response.status).toBe(200)
   expectStable(await response.text())
 })
+
+test('the gateway forwards replayed encrypted reasoning without client-assigned ids', async () => {
+  const forwarded: Array<unknown> = []
+  const sources = new SourceService(
+    [],
+    { get: () => 'synthetic-key', set: () => {}, remove: () => {} },
+    () => {},
+    (url, init) => {
+      if (url.endsWith('/models'))
+        return Promise.resolve(Response.json({ data: [{ id: 'one' }] }))
+      forwarded.push(JSON.parse(init?.body as string))
+      return Promise.resolve(Response.json({ id: 'resp', output: [] }))
+    },
+  )
+  await sources.add({
+    label: 'Remote host',
+    kind: 'api',
+    baseUrl: 'https://provider.example/v1',
+    protocol: 'responses',
+    apiKey: 'synthetic-key',
+    shared: false,
+  })
+  const input = [
+    { type: 'message', role: 'user', content: 'Read marker.txt' },
+    // VS Code replaces Copilot's sealed reasoning id with its own.
+    {
+      type: 'reasoning',
+      id: 'rs_byok_mxc614wme',
+      summary: [],
+      encrypted_content: 'sealed',
+    },
+    { type: 'reasoning', id: 'rs_stored', summary: [] },
+    {
+      type: 'function_call',
+      id: 'fc_1',
+      call_id: 'call_1',
+      name: 'read_file',
+      arguments: '{}',
+    },
+  ]
+  const response = await createGateway(sources, 'local').request(
+    '/v1/responses',
+    {
+      method: 'POST',
+      headers: { Authorization: 'Bearer local' },
+      body: JSON.stringify({ model: sources.models()[0].id, input }),
+    },
+  )
+  expect(response.status).toBe(200)
+  expect(forwarded).toEqual([
+    {
+      model: 'one',
+      input: [
+        input[0],
+        { type: 'reasoning', summary: [], encrypted_content: 'sealed' },
+        input[2],
+        input[3],
+      ],
+    },
+  ])
+})

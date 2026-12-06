@@ -771,6 +771,69 @@ describe('gateway protocol routing', () => {
     return { sources, source, upstream }
   }
 
+  test('Claude capability headers reach both native Copilot Messages paths but not Responses translations', async () => {
+    const { sources, source, upstream } = await copilotGateway()
+    for (const primary of ['messages', 'responses'] as const) {
+      const routed = new SourceService(
+        [
+          {
+            ...source,
+            models: source.models.map((model) =>
+              model.id === 'claude' ? { ...model, protocol: primary } : model,
+            ),
+          },
+        ],
+        sources.credentials,
+        () => {},
+        fetch,
+        sources.copilot,
+      )
+      const response = await createGateway(routed, 'local').request(
+        '/v1/messages?beta=true',
+        {
+          method: 'POST',
+          headers: {
+            'x-api-key': 'local',
+            'anthropic-beta': 'tool-search-beta,future-beta',
+            'anthropic-version': '2023-06-01',
+            'x-client-secret': 'do-not-forward',
+          },
+          body: JSON.stringify({
+            model: `${source.id}/claude`,
+            max_tokens: 100,
+            messages: [{ role: 'user', content: 'hi' }],
+          }),
+        },
+      )
+      expect(response.status).toBe(200)
+      expect(upstream.at(-1)?.headers.get('anthropic-beta')).toBe(
+        'tool-search-beta,future-beta',
+      )
+      expect(upstream.at(-1)?.headers.get('anthropic-version')).toBe(
+        '2023-06-01',
+      )
+      expect(upstream.at(-1)?.headers.get('x-api-key')).toBeNull()
+      expect(upstream.at(-1)?.headers.get('x-client-secret')).toBeNull()
+    }
+    const translated = await createGateway(sources, 'local').request(
+      '/v1/messages',
+      {
+        method: 'POST',
+        headers: {
+          'x-api-key': 'local',
+          'anthropic-beta': 'do-not-send-to-responses',
+        },
+        body: JSON.stringify({
+          model: `${source.id}/gpt`,
+          max_tokens: 100,
+          messages: [{ role: 'user', content: 'hi' }],
+        }),
+      },
+    )
+    expect(translated.status).toBe(200)
+    expect(upstream.at(-1)?.headers.get('anthropic-beta')).toBeNull()
+  })
+
   test('serves every protocol for Copilot models, natively where Copilot can', async () => {
     const { sources, source, upstream } = await copilotGateway()
     expect(

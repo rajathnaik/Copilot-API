@@ -4,7 +4,11 @@ import type {
   AppConfigurationStatus,
   ConfigurableApp,
 } from '@modelbridge/runtime/apps'
-import type { AvailableModel, Role } from '@modelbridge/runtime/contracts'
+import {
+  preferredVsCodeProtocol,
+  type AvailableModel,
+  type Role,
+} from '@modelbridge/runtime/contracts'
 import { apps, protocolLabels, protocolPaths, type AppInfo } from './apps'
 import { CodexPanel } from './CodexPanel'
 import { failure, formatDuration, formatPremium, plural } from './format'
@@ -18,8 +22,13 @@ import {
 import { gatewayBase, type PlaygroundPreset } from './Playground'
 import { curlSnippet, probeRequest, pythonSnippet } from './chat-protocol'
 import type { AppStatus, Result } from './types'
+import type { ClaudeInstallation } from '../electron/claude-discovery'
+import type { VsCodeInstallation } from '../electron/vscode-discovery'
 
 export type TryPreset = Omit<PlaygroundPreset, 'nonce'>
+
+const probeProtocol = (info: AppInfo, model?: AvailableModel) =>
+  info.id === 'vscode' && model ? preferredVsCodeProtocol(model) : info.protocol
 
 const multiplier = (model: AvailableModel) => model.premiumMultiplier ?? 0
 
@@ -46,10 +55,12 @@ export function AppsPanel({
   const [appId, setAppId] = useState(apps[0].id)
   const info = apps.find((item) => item.id === appId) ?? apps[0]
   const models = status.models.filter((model) =>
-    model.protocols.includes(info.protocol),
+    info.id === 'vscode' ?
+      model.protocols.length > 0
+    : model.protocols.includes(info.protocol),
   )
   const base =
-    info.protocol === 'messages' ?
+    info.protocol === 'messages' || info.id === 'vscode' ?
       gatewayBase(status.localUrl)
     : status.localUrl
   return (
@@ -76,7 +87,11 @@ export function AppsPanel({
         </select>
       </label>
       <p className="muted">
-        {info.description} Speaks {protocolLabels[info.protocol]}.{' '}
+        {info.description} Speaks{' '}
+        {info.id === 'vscode' ?
+          'Responses, Anthropic Messages and Chat Completions'
+        : protocolLabels[info.protocol]}
+        .{' '}
         {info.automatic ?
           'ModelBridge can set it up for you.'
         : 'Copy the details below into its settings.'}
@@ -126,7 +141,9 @@ function ConnectionDetails({
       <h3>Connection details</h3>
       <dl className="details">
         <dt>
-          {info.protocol === 'messages' ? 'Base URL (no /v1)' : 'Base URL'}
+          {info.protocol === 'messages' || info.id === 'vscode' ?
+            'Base URL (no /v1)'
+          : 'Base URL'}
         </dt>
         <dd>
           <code>{base}</code>
@@ -142,8 +159,18 @@ function ConnectionDetails({
         </dd>
         <dt>Endpoint</dt>
         <dd>
-          <code>POST {protocolPaths[info.protocol]}</code>
-          <span className="muted">{protocolLabels[info.protocol]}</span>
+          {info.id === 'vscode' ?
+            <>
+              <code>
+                POST /v1/responses, /v1/messages, /v1/chat/completions
+              </code>
+              <span className="muted">Best native API per model</span>
+            </>
+          : <>
+              <code>POST {protocolPaths[info.protocol]}</code>
+              <span className="muted">{protocolLabels[info.protocol]}</span>
+            </>
+          }
         </dd>
         <dt>Models</dt>
         <dd>
@@ -210,6 +237,10 @@ function HarnessSetup({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [done, setDone] = useState('')
+  const [installReady, setInstallReady] = useState(
+    app !== 'claude-code' && app !== 'vscode',
+  )
+  const [targetConfigPath, setTargetConfigPath] = useState('')
   async function run<T>(
     operation: () => Promise<Result<T>>,
     accept: (value: T) => void,
@@ -237,7 +268,7 @@ function HarnessSetup({
       .catch((reason: unknown) =>
         setError(failure(reason, `Could not read ${info.name} settings.`)),
       )
-  }, [app, info.name, modelKey])
+  }, [app, info.name, modelKey, targetConfigPath])
   const current = models.find(
     (item) =>
       item.id === state?.model || `modelbridge/${item.id}` === state?.model,
@@ -248,6 +279,7 @@ function HarnessSetup({
     )
   const label =
     state?.error ? 'Unreadable'
+    : state?.pathsStale ? 'Paths out of date'
     : state?.missingModel ? 'Model unavailable'
     : state?.configured && state.catalogStale ? 'Models out of date'
     : state?.configured ? 'Uses ModelBridge'
@@ -257,6 +289,18 @@ function HarnessSetup({
   return (
     <div className="app-card">
       <h3>Set up {info.name}</h3>
+      {app === 'claude-code' && (
+        <ClaudeInstallationPicker onReady={setInstallReady} />
+      )}
+      {app === 'vscode' && (
+        <VsCodeInstallationPicker
+          onReady={setInstallReady}
+          onSelectPath={(nextPath) => {
+            setTargetConfigPath(nextPath)
+            setPreview(null)
+          }}
+        />
+      )}
       {error && (
         <div role="alert" className="error">
           {error}
@@ -271,6 +315,7 @@ function HarnessSetup({
               || state?.missingModel
               || state?.externalEdit
               || state?.catalogStale
+              || state?.pathsStale
             ) ?
               'near'
             : state?.configured ? 'ok'
@@ -286,6 +331,14 @@ function HarnessSetup({
           overwrites a file it cannot read.
         </div>
       )}
+      {state?.pathsStale && (
+        <div className="notice warn" role="status">
+          {app === 'vscode' ?
+            "ModelBridge's gateway address changed. Preview and apply to refresh VS Code's endpoint URLs."
+          : "ModelBridge's executable, data folder or gateway address moved. Preview and apply to refresh Claude Code's credential helper."
+          }
+        </div>
+      )}
       {state?.missingModel ?
         <div className="notice warn" role="status">
           The default model ModelBridge set is no longer available. Choose
@@ -297,7 +350,7 @@ function HarnessSetup({
           <div className="actions">
             <button
               className="primary"
-              disabled={busy || !selected}
+              disabled={busy || !selected || !installReady}
               onClick={() => {
                 setDone('')
                 void run(
@@ -349,7 +402,10 @@ function HarnessSetup({
             ))}
           </select>
         </label>
-        <button className="primary" disabled={busy || !selected}>
+        <button
+          className="primary"
+          disabled={busy || !selected || !installReady}
+        >
           {state?.configured ? 'Preview update' : 'Preview changes'}
         </button>
         <button
@@ -402,7 +458,9 @@ function HarnessSetup({
           <div className="actions">
             <button
               className="primary"
-              disabled={busy}
+              disabled={
+                busy || (preview.action === 'configure' && !installReady)
+              }
               onClick={() =>
                 void run(
                   () => window.modelbridge.applyAppConfig(preview.id),
@@ -427,6 +485,231 @@ function HarnessSetup({
         </div>
       )}
     </div>
+  )
+}
+
+export function ClaudeInstallationPicker({
+  onReady,
+}: {
+  onReady: (ready: boolean) => void
+}) {
+  const [installations, setInstallations] = useState<ClaudeInstallation[]>([])
+  const [selected, setSelected] = useState('')
+  const [warnings, setWarnings] = useState<string[]>([])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function discover() {
+    setBusy(true)
+    setError('')
+    onReady(false)
+    try {
+      const result = await window.modelbridge.discoverClaude()
+      if (!result.ok) throw new Error(result.error)
+      setInstallations(result.value.installations)
+      setWarnings(result.value.warnings)
+      const installation =
+        result.value.installations.find((item) => item.executable === selected)
+        ?? result.value.installations[0]
+      if (installation) {
+        const verified = await window.modelbridge.selectClaudePath(
+          installation.executable,
+        )
+        if (!verified.ok) throw new Error(verified.error)
+        setSelected(installation.executable)
+      } else setSelected('')
+      onReady(!!installation)
+    } catch (reason) {
+      setError(failure(reason, 'Claude Code discovery failed.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  useEffect(() => {
+    void discover()
+  }, []) // Discover only when this setup view opens.
+  async function select(executable?: string) {
+    setBusy(true)
+    setError('')
+    onReady(false)
+    try {
+      const result =
+        executable ?
+          await window.modelbridge.selectClaudePath(executable)
+        : await window.modelbridge.selectClaude()
+      if (!result.ok) throw new Error(result.error)
+      setInstallations((items) => [
+        ...items.filter((item) => item.executable !== result.value.executable),
+        result.value,
+      ])
+      setSelected(result.value.executable)
+      onReady(true)
+    } catch (reason) {
+      setError(failure(reason, 'Claude Code selection failed.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <fieldset disabled={busy} className="claude-installation">
+      <legend>Claude Code installation</legend>
+      <div className="actions">
+        <label>
+          Executable
+          <select
+            value={selected}
+            title={selected || undefined}
+            onChange={(event) => void select(event.target.value)}
+          >
+            {!selected && (
+              <option value="">{busy ? 'Discovering...' : 'Not found'}</option>
+            )}
+            {installations.map((item) => (
+              <option key={item.executable} value={item.executable}>
+                {item.executable.split(/[\\/]/u).at(-1)} / {item.version} (
+                {item.kind})
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="button" onClick={() => void discover()}>
+          Recheck
+        </button>
+        <button type="button" onClick={() => void select()}>
+          Select executable
+        </button>
+      </div>
+      {selected && (
+        <p>
+          <code>{selected}</code>
+        </p>
+      )}
+      {error && (
+        <div className="error" role="alert">
+          {error}
+        </div>
+      )}
+      {warnings.map((warning) => (
+        <div className="notice warn" role="status" key={warning}>
+          {warning}
+        </div>
+      ))}
+    </fieldset>
+  )
+}
+
+export function VsCodeInstallationPicker({
+  onReady,
+  onSelectPath,
+}: {
+  onReady: (ready: boolean) => void
+  onSelectPath: (configPath: string) => void
+}) {
+  const [installations, setInstallations] = useState<VsCodeInstallation[]>([])
+  const [selected, setSelected] = useState('')
+  const [warnings, setWarnings] = useState<string[]>([])
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  async function discover() {
+    setBusy(true)
+    setError('')
+    onReady(false)
+    try {
+      const result = await window.modelbridge.discoverVsCode()
+      if (!result.ok) throw new Error(result.error)
+      setInstallations(result.value.installations)
+      setWarnings(result.value.warnings)
+      const installation =
+        result.value.installations.find((item) => item.executable === selected)
+        ?? result.value.installations[0]
+      if (installation) {
+        const verified = await window.modelbridge.selectVsCodePath(
+          installation.executable,
+        )
+        if (!verified.ok) throw new Error(verified.error)
+        setSelected(verified.value.executable)
+        onSelectPath(verified.value.configPath)
+      } else {
+        setSelected('')
+        onSelectPath('')
+      }
+      onReady(!!installation)
+    } catch (reason) {
+      setError(failure(reason, 'VS Code discovery failed.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  useEffect(() => {
+    void discover()
+  }, []) // Discover only when this setup view opens.
+  async function select(executable?: string) {
+    setBusy(true)
+    setError('')
+    onReady(false)
+    try {
+      const result =
+        executable ?
+          await window.modelbridge.selectVsCodePath(executable)
+        : await window.modelbridge.selectVsCode()
+      if (!result.ok) throw new Error(result.error)
+      setInstallations((items) => [
+        ...items.filter((item) => item.executable !== result.value.executable),
+        result.value,
+      ])
+      setSelected(result.value.executable)
+      onSelectPath(result.value.configPath)
+      onReady(true)
+    } catch (reason) {
+      setError(failure(reason, 'VS Code selection failed.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <fieldset disabled={busy} className="vscode-installation">
+      <legend>VS Code installation</legend>
+      <div className="actions">
+        <label>
+          Executable
+          <select
+            value={selected}
+            title={selected || undefined}
+            onChange={(event) => void select(event.target.value)}
+          >
+            {!selected && (
+              <option value="">{busy ? 'Discovering...' : 'Not found'}</option>
+            )}
+            {installations.map((item) => (
+              <option key={item.executable} value={item.executable}>
+                {item.edition === 'insiders' ? 'VS Code Insiders' : 'VS Code'} /{' '}
+                {item.version}
+              </option>
+            ))}
+          </select>
+        </label>
+        <button type="button" onClick={() => void discover()}>
+          Recheck
+        </button>
+        <button type="button" onClick={() => void select()}>
+          Select executable
+        </button>
+      </div>
+      {selected && (
+        <p>
+          <code>{selected}</code>
+        </p>
+      )}
+      {error && (
+        <div className="error" role="alert">
+          {error}
+        </div>
+      )}
+      {warnings.map((warning) => (
+        <div className="notice warn" role="status" key={warning}>
+          {warning}
+        </div>
+      ))}
+    </fieldset>
   )
 }
 
@@ -514,6 +797,14 @@ async function configured(info: AppInfo): Promise<string> {
   const result = await window.modelbridge.appConfigStatus(info.id)
   if (!result.ok) throw new Error(result.error)
   if (result.value.error) throw new Error(result.value.error)
+  if (
+    result.value.pathsStale
+    || result.value.missingModel
+    || result.value.catalogStale
+  )
+    throw new Error(
+      'Settings need an update. Review and apply a fresh setup preview.',
+    )
   if (!result.value.configured)
     throw new Error(
       result.value.externalEdit ?
@@ -562,7 +853,7 @@ function ConnectionTest({
         id: 'probe',
         label:
           model ?
-            `${model.name} answers on ${protocolLabels[info.protocol]}`
+            `${model.name} answers on ${protocolLabels[probeProtocol(info, model)]}`
           : 'A model answers',
       },
     ]
@@ -613,9 +904,13 @@ function ConnectionTest({
         const total = Array.isArray(data) ? data.length : 0
         if (!models.length)
           throw new Error(
-            `${plural(total, 'model')} listed, but none serve ${protocolLabels[info.protocol]}.`,
+            info.id === 'vscode' ?
+              `${plural(total, 'model')} listed, but none are available.`
+            : `${plural(total, 'model')} listed, but none serve ${protocolLabels[info.protocol]}.`,
           )
-        return `${plural(total, 'model')} listed; ${models.length} serve ${protocolLabels[info.protocol]}`
+        return info.id === 'vscode' ?
+            `${plural(total, 'model')} listed; ${models.length} ready for VS Code`
+          : `${plural(total, 'model')} listed; ${models.length} serve ${protocolLabels[info.protocol]}`
       })
       for (const source of role === 'client' ? remotes : [])
         await step(`host:${source.id}`, async () => {
@@ -629,7 +924,7 @@ function ConnectionTest({
       if (info.automatic) await step('config', () => configured(info))
       await step('probe', async () => {
         if (!model) throw new Error('No model serves this app’s API.')
-        const result = await probe(info.protocol, model)
+        const result = await probe(probeProtocol(info, model), model)
         if (!result.ok) throw new Error(result.detail)
         return `${result.detail} in ${formatDuration(result.durationMs)}`
       })
@@ -672,7 +967,9 @@ function ConnectionTest({
         </button>
         <button
           disabled={!model}
-          onClick={() => onTry({ protocol: info.protocol, model: model?.id })}
+          onClick={() =>
+            onTry({ protocol: probeProtocol(info, model), model: model?.id })
+          }
         >
           Try in Playground
         </button>
@@ -735,7 +1032,7 @@ function ModelSweep({
       for (const model of selected) {
         if (stopped.current) break
         setResults((current) => ({ ...current, [model.id]: 'running' }))
-        const result = await probe(info.protocol, model)
+        const result = await probe(probeProtocol(info, model), model)
         setResults((current) => ({ ...current, [model.id]: result }))
       }
     } finally {
@@ -754,8 +1051,11 @@ function ModelSweep({
       <summary>Test every model (optional)</summary>
       <p className="muted">
         Sends one short request per selected model on{' '}
-        {protocolLabels[info.protocol]}. On Copilot each request uses premium
-        requests at the model’s multiplier, so choose deliberately.
+        {info.id === 'vscode' ?
+          'each model’s best native API'
+        : protocolLabels[info.protocol]}
+        . On Copilot each request uses premium requests at the model’s
+        multiplier, so choose deliberately.
       </p>
       <div className="actions">
         <button

@@ -28,6 +28,14 @@ export const apps: AppInfo[] = [
     automatic: true,
   },
   {
+    id: 'vscode',
+    name: 'VS Code',
+    protocol: 'chat-completions',
+    description:
+      'Visual Studio Code Chat and Agent mode (BYOK custom endpoints).',
+    automatic: true,
+  },
+  {
     id: 'hermes',
     name: 'Hermes Agent',
     protocol: 'chat-completions',
@@ -95,6 +103,7 @@ export const protocolPaths = {
 export const usageAppLabels: Record<UsageApp | 'unknown', string> = {
   codex: 'Codex',
   'claude-code': 'Claude Code',
+  vscode: 'VS Code',
   hermes: 'Hermes Agent',
   openclaw: 'OpenClaw',
   opencode: 'OpenCode',

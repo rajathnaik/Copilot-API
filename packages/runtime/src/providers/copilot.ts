@@ -1,4 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
+import {
+  applyAnthropicHeaders,
+  type AnthropicHeaders,
+} from './anthropic-headers'
 import { z } from 'zod'
 import { events } from 'fetch-event-stream'
 import {
@@ -588,6 +592,7 @@ export class CopilotProvider {
     signal: AbortSignal,
     conversation?: string,
     report?: UsageReporter,
+    messageHeaders?: AnthropicHeaders,
   ): Promise<Response> {
     const token = await this.token(source.id)
     const model = source.models.find((item) => item.id === body.model)
@@ -599,6 +604,7 @@ export class CopilotProvider {
     const agent = nativeInitiatorIsAgent(protocol, payload)
     const serialized = JSON.stringify(payload)
     const headers = this.headers(token, false, conversation)
+    if (protocol === 'messages') applyAnthropicHeaders(headers, messageHeaders)
     headers.set('x-initiator', agent ? 'agent' : 'user')
     if (/"type":"(?:image_url|image)"/u.test(serialized))
       headers.set('copilot-vision-request', 'true')

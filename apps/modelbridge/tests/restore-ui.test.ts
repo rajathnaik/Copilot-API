@@ -29,6 +29,7 @@ test.skipIf(
       HERMES_HOME: path.join(directory, 'hermes-home'),
       OPENCLAW_CONFIG_PATH: path.join(directory, 'openclaw.json'),
       OPENCODE_CONFIG_DIR: path.join(directory, 'opencode-home'),
+      VSCODE_USER_DATA_DIR: path.join(directory, 'vscode-home'),
     }
     delete env.ELECTRON_RUN_AS_NODE
     const model: AvailableModel = {
@@ -88,6 +89,7 @@ test.skipIf(
             configs.configPath('deepseek-desktop'),
             [
               ['claude-code', 'Claude Code', configs.configPath('claude-code')],
+              ['vscode', 'VS Code', configs.configPath('vscode')],
               ['hermes', 'Hermes Agent', configs.configPath('hermes')],
               ['openclaw', 'OpenClaw', configs.configPath('openclaw')],
               ['opencode', 'OpenCode', configs.configPath('opencode')],

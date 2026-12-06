@@ -1,4 +1,5 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
+import { applyAnthropicHeaders } from '../providers/anthropic-headers'
 import { Hono, type Context } from 'hono'
 
 import { bodyLimit } from 'hono/body-limit'
@@ -39,7 +40,10 @@ import { meteredFetch, type UpstreamUsage } from '../usage/usage-meter'
 import { withStreamTimeouts } from '../sources/stream-timeouts'
 import { classifyNetworkFailure } from '../sources/network-failure'
 import { defaultSseKeepaliveMs, withSseKeepalive } from './sse-lines'
-import { stabilizeResponseItemIds } from './stable-item-ids'
+import {
+  stabilizeResponseItemIds,
+  withoutReplayedReasoningIds,
+} from './stable-item-ids'
 import {
   unnamedClientLabel,
   usageApps,
@@ -81,6 +85,8 @@ export function detectApp(
   if (agent.includes('codex')) return 'codex'
   if (agent.includes('claude-cli') || agent.includes('claude-code'))
     return 'claude-code'
+  if (agent.includes('vscode') || agent.includes('githubcopilotchat'))
+    return 'vscode'
   if (agent.includes('hermes')) return 'hermes'
   if (agent.includes('openclaw')) return 'openclaw'
   if (agent.includes('opencode')) return 'opencode'
@@ -306,6 +312,13 @@ export function createGateway(
             app,
           }))
       const upstreamProtocol: Protocol = mode === 'hub' ? 'responses' : protocol
+      const messageHeaders =
+        protocol === 'messages' && upstreamProtocol === 'messages' ?
+          {
+            beta: context.req.header('anthropic-beta'),
+            version: context.req.header('anthropic-version'),
+          }
+        : undefined
       let response: Response
       try {
         const payload = {
@@ -313,6 +326,7 @@ export function createGateway(
             protocol === 'messages' ?
               messagesToResponsesRequest(body, model)
             : chatToResponsesRequest(body, model)
+          : protocol === 'responses' ? withoutReplayedReasoningIds(body)
           : body),
           model: model.id,
         }
@@ -320,7 +334,7 @@ export function createGateway(
           // Copilot applies the deadline per upstream request because one
           // proxied web-search turn can span several requests.
           response =
-            mode === 'native' && protocol !== 'responses' ?
+            mode !== 'hub' && protocol !== 'responses' ?
               await sources.copilot.forwardNative(
                 source,
                 protocol,
@@ -328,6 +342,7 @@ export function createGateway(
                 context.req.raw.signal,
                 conversation,
                 report,
+                messageHeaders,
               )
             : await sources.copilot.forward(
                 source,
@@ -343,6 +358,7 @@ export function createGateway(
             upstreamProtocol,
             sourceKey,
           )
+          applyAnthropicHeaders(headersForSource, messageHeaders)
           if (conversation) headersForSource.set('session_id', conversation)
           if (source.kind === 'remote') {
             const name = options.clientName?.()

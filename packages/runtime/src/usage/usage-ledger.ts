@@ -21,6 +21,7 @@ export const nanoAiuPerCredit = 1_000_000_000
 export const usageApps = [
   'codex',
   'claude-code',
+  'vscode',
   'hermes',
   'openclaw',
   'opencode',
