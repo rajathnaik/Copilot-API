@@ -80,11 +80,25 @@ test.skipIf(
       OPENCODE_CONFIG_DIR: path.join(directory, 'opencode-home'),
       OPENCLAW_CONFIG_PATH: path.join(directory, 'openclaw.json'),
       DSH_HOME: path.join(directory, 'dsh-home'),
+      VSCODE_USER_DATA_DIR: path.join(directory, 'vscode-home'),
     }
     delete env.ELECTRON_RUN_AS_NODE
     // The fixture supplies only --version; never discover or run the user's Claude profile.
     const claude = path.join(directory, 'claude.exe')
     fs.writeFileSync(claude, '')
+    const vscodeRoot = path.join(directory, 'Microsoft VS Code')
+    const vscode = path.join(vscodeRoot, 'Code.exe')
+    const vscodeAppRoot = path.join(vscodeRoot, 'resources', 'app')
+    fs.mkdirSync(path.join(vscodeAppRoot, 'out'), { recursive: true })
+    fs.writeFileSync(vscode, '')
+    fs.writeFileSync(
+      path.join(vscodeAppRoot, 'product.json'),
+      JSON.stringify({
+        applicationName: 'code',
+        nameLong: 'Visual Studio Code',
+      }),
+    )
+    fs.writeFileSync(path.join(vscodeAppRoot, 'out', 'cli.js'), '')
     fs.writeFileSync(
       path.join(directory, 'package.json'),
       JSON.stringify({
@@ -100,11 +114,15 @@ test.skipIf(
       const fs = require('node:fs')
       const cp = require('node:child_process')
       const { EventEmitter } = require('node:events')
-      const [main, appPath, directory, claude] = ${JSON.stringify([main, process.cwd(), directory, claude])}
+      const [main, appPath, directory, claude, vscode] = ${JSON.stringify([main, process.cwd(), directory, claude, vscode])}
       const execFile = cp.execFile
       cp.execFile = (file, args, options, callback) => {
         if (file === claude && args.join(' ') === '--version') {
           setImmediate(() => callback(null, '2.1.336 (Claude Code)\\n', ''))
+          return new EventEmitter()
+        }
+        if (file === vscode && args.includes('--version')) {
+          setImmediate(() => callback(null, '1.149.0\\nfd90a6deb0\\nx64\\n', ''))
           return new EventEmitter()
         }
         if (args.includes('--modelbridge-credential')
@@ -210,6 +228,7 @@ test.skipIf(
       ).rejects.toThrow('authentication')
       for (const app of configurableApps) {
         if (app === 'claude-code') await invoke(['claude', 'select', claude])
+        if (app === 'vscode') await invoke(['vscode', 'select', vscode])
         const preview = await invoke([
           'apps',
           'setup',

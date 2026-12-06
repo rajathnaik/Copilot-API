@@ -65,6 +65,11 @@ import {
   inspectClaude,
   type ClaudeInstallation,
 } from './claude-discovery'
+import {
+  discoverVsCode,
+  inspectVsCode,
+  type VsCodeInstallation,
+} from './vscode-discovery'
 import { verifyClaudeCredential } from './claude-credential'
 import { createDiagnosticsLog, describeError } from './diagnostics'
 import {
@@ -283,6 +288,21 @@ async function initialize(): Promise<void> {
     }
     await verifyClaudeCredential(helper, state.vault.get('local-access'))
   }
+  let vscodeInstallation: VsCodeInstallation | null = null
+  const verifyVsCode = async () => {
+    if (!vscodeInstallation)
+      throw new Error(
+        'Discover or select a supported VS Code installation first.',
+      )
+    try {
+      vscodeInstallation = await inspectVsCode(vscodeInstallation.executable)
+    } catch {
+      vscodeInstallation = null
+      throw new Error(
+        'The selected VS Code installation is no longer usable. Discover or select it again.',
+      )
+    }
+  }
   const appConfigurations = new AppConfigurations(
     state.vault,
     undefined,
@@ -290,6 +310,12 @@ async function initialize(): Promise<void> {
     {
       helper,
       verify: verifyClaude,
+      models: () => sources.models(),
+      origin: () => `http://127.0.0.1:${local.port}`,
+    },
+    {
+      configPath: () => vscodeInstallation?.configPath ?? null,
+      verify: verifyVsCode,
       models: () => sources.models(),
       origin: () => `http://127.0.0.1:${local.port}`,
     },
@@ -623,6 +649,51 @@ async function initialize(): Promise<void> {
   handle('modelbridge:claude-select-path', async (input) => {
     claudeInstallation = await inspectClaude(z.string().min(1).parse(input))
     return claudeInstallation
+  })
+  handle('modelbridge:vscode-discover', async () => {
+    const found = await discoverVsCode()
+    if (
+      vscodeInstallation
+      && !found.installations.some(
+        (item) => item.executable === vscodeInstallation?.executable,
+      )
+    ) {
+      try {
+        found.installations.unshift(
+          await inspectVsCode(vscodeInstallation.executable),
+        )
+      } catch {
+        found.warnings.push(
+          'The previously selected VS Code installation is no longer usable.',
+        )
+        vscodeInstallation = null
+      }
+    }
+    vscodeInstallation ??= found.installations[0] ?? null
+    return found
+  })
+  handle('modelbridge:vscode-select', async () => {
+    if (!window) throw new Error('ModelBridge main window is not available.')
+    const selected = await dialog.showOpenDialog(window, {
+      title: 'Select Visual Studio Code (Code.exe or Code - Insiders.exe)',
+      properties: ['openFile'],
+      filters: [
+        {
+          name: 'VS Code executable',
+          extensions: process.platform === 'win32' ? ['exe'] : ['*'],
+        },
+      ],
+    })
+    if (selected.canceled || !selected.filePaths[0])
+      throw new Error(
+        'VS Code executable selection was cancelled. No settings were changed.',
+      )
+    vscodeInstallation = await inspectVsCode(selected.filePaths[0])
+    return vscodeInstallation
+  })
+  handle('modelbridge:vscode-select-path', async (input) => {
+    vscodeInstallation = await inspectVsCode(z.string().min(1).parse(input))
+    return vscodeInstallation
   })
   handle('modelbridge:codex-discover', async () => {
     const found = await discoverCodex()
@@ -967,6 +1038,10 @@ async function initialize(): Promise<void> {
     if (target === 'claude-code' && !claudeInstallation)
       throw new Error(
         'Discover or select a supported Claude Code installation first.',
+      )
+    if (target === 'vscode' && !vscodeInstallation)
+      throw new Error(
+        'Discover or select a supported VS Code installation first.',
       )
     return appConfigurations.preview(target, {
       modelId,

@@ -47,6 +47,10 @@ const api: ModelBridgeAPI = {
   selectClaude: () => ipcRenderer.invoke('modelbridge:claude-select'),
   selectClaudePath: (executable) =>
     ipcRenderer.invoke('modelbridge:claude-select-path', executable),
+  discoverVsCode: () => ipcRenderer.invoke('modelbridge:vscode-discover'),
+  selectVsCode: () => ipcRenderer.invoke('modelbridge:vscode-select'),
+  selectVsCodePath: (executable) =>
+    ipcRenderer.invoke('modelbridge:vscode-select-path', executable),
   discoverCodex: () => ipcRenderer.invoke('modelbridge:codex-discover'),
   selectCodex: () => ipcRenderer.invoke('modelbridge:codex-select'),
   previewCodex: (label, modelId) =>

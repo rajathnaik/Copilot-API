@@ -78,6 +78,8 @@ async function harnessPreview(
   } else {
     if (app === 'claude-code' && !restore)
       await context.call('modelbridge:claude-discover')
+    if (app === 'vscode' && !restore)
+      await context.call('modelbridge:vscode-discover')
     preview = await context.call(
       restore ?
         'modelbridge:app-config-restore'
@@ -109,6 +111,20 @@ export const commands: Command[] = [
     'claude select <absolute-path>',
     'Verify Claude Code at a native executable or npm cli.js path.',
     'modelbridge:claude-select-path',
+    ({ args }) => args[0],
+    { arguments: 1 },
+  ),
+  action(
+    'vscode discover',
+    'vscode discover',
+    'Discover and verify VS Code Stable or Insiders installations.',
+    'modelbridge:vscode-discover',
+  ),
+  action(
+    'vscode select',
+    'vscode select <absolute-path>',
+    'Verify VS Code at a specific executable path.',
+    'modelbridge:vscode-select-path',
     ({ args }) => args[0],
     { arguments: 1 },
   ),

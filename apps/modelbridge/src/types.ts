@@ -22,6 +22,7 @@ import type {
 } from '@modelbridge/runtime/limits'
 import type { CodexInstallation } from '../electron/codex-discovery'
 import type { ClaudeInstallation } from '../electron/claude-discovery'
+import type { VsCodeInstallation } from '../electron/vscode-discovery'
 import type { UpdateState } from '../electron/updates'
 import type { TunnelHealth } from '../electron/tunnel-watchdog'
 import type { TunnelHealthSettings } from '@modelbridge/runtime/contracts'
@@ -154,6 +155,11 @@ export interface ModelBridgeAPI {
   >
   selectClaude(): Promise<Result<ClaudeInstallation>>
   selectClaudePath(executable: string): Promise<Result<ClaudeInstallation>>
+  discoverVsCode(): Promise<
+    Result<{ installations: VsCodeInstallation[]; warnings: string[] }>
+  >
+  selectVsCode(): Promise<Result<VsCodeInstallation>>
+  selectVsCodePath(executable: string): Promise<Result<VsCodeInstallation>>
   discoverCodex(): Promise<
     Result<{ installations: CodexInstallation[]; warnings: string[] }>
   >
