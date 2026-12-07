@@ -17,10 +17,19 @@ import type { AvailableModel, Credentials, Protocol } from '../contracts'
 import { atomicWrite, readOptional } from '../credentials/vault'
 import { hash } from './codex-config'
 import {
+  COMPACT_CONTEXT_WINDOW,
+  expandContextVariants,
+  resolveContextVariant,
+} from './context-variants'
+import {
   claudeAuthOverrides,
   claudeFamilies,
   claudeHelperCommand,
+  claudeModelPicker,
+  claudeModelRoute,
   claudeProviderSwitches,
+  isClaude1mModel,
+  stripClaudeModelSuffix,
   type ClaudeCredentialHelper,
 } from './claude-config'
 export { claudeHelperCommand } from './claude-config'
@@ -91,6 +100,25 @@ const claudeLegacyPaths = [
   'ANTHROPIC_DEFAULT_HAIKU_MODEL',
   'ANTHROPIC_CUSTOM_HEADERS',
 ].map((name) => ['env', name])
+
+const claudeHelperLegacyPaths: KeyPath[] = [
+  ['apiKeyHelper'],
+  ...[
+    'ANTHROPIC_BASE_URL',
+    'ANTHROPIC_AUTH_TOKEN',
+    'ANTHROPIC_API_KEY',
+    'ANTHROPIC_MODEL',
+    'ANTHROPIC_DEFAULT_OPUS_MODEL',
+    'ANTHROPIC_DEFAULT_SONNET_MODEL',
+    'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+    'ANTHROPIC_DEFAULT_FABLE_MODEL',
+    'ANTHROPIC_CUSTOM_HEADERS',
+    'CLAUDE_CODE_MAX_CONTEXT_TOKENS',
+    'CLAUDE_CODE_MAX_OUTPUT_TOKENS',
+    ...claudeProviderSwitches,
+    ...claudeAuthOverrides,
+  ].map((name) => ['env', name]),
+]
 
 type KeyPath = string[]
 type Entry = { path: KeyPath; value: unknown }
@@ -373,24 +401,6 @@ function originalsFor(value: unknown, entries: Entry[]): Original[] {
 const byVersion = (left: AvailableModel, right: AvailableModel) =>
   right.id.localeCompare(left.id, undefined, { numeric: true })
 
-// Prefers a same-source model of the given family, newest first.
-function family(
-  model: AvailableModel,
-  models: AvailableModel[],
-  word: string,
-): string {
-  if (model.id.toLowerCase().includes(word)) return model.id
-  const candidates = models
-    .filter(
-      (item) =>
-        item.protocols.includes('messages')
-        && item.id.toLowerCase().includes(word),
-    )
-    .sort(byVersion)
-  return (candidates.find((item) => item.sourceId === model.sourceId) ?? model)
-    .id
-}
-
 const servable = (models: AvailableModel[], protocol: Protocol) =>
   models.filter((model) => model.protocols.includes(protocol))
 
@@ -399,22 +409,50 @@ const servableForApp = (app: ConfigurableApp, models: AvailableModel[]) =>
     models.filter((model) => model.protocols.length > 0)
   : servable(models, appProtocols[app])
 
-const supportsApp = (app: ConfigurableApp, model: AvailableModel | undefined) =>
-  !!model
-  && (app === 'vscode' ?
-    model.protocols.length > 0
-  : model.protocols.includes(appProtocols[app]))
+const expandedForApp = (app: ConfigurableApp, models: AvailableModel[]) =>
+  expandContextVariants(servableForApp(app, models))
 
-function claudeLimits(model: AvailableModel, models: AvailableModel[]) {
-  const ids = [
-    model.id,
-    ...claudeFamilies.map((word) => family(model, models, word)),
+// Prefers a compact same-source model of the given family, newest first.
+function claudeFamilyModel(
+  selected: AvailableModel,
+  models: AvailableModel[],
+  word: string,
+): AvailableModel {
+  if (selected.id.toLowerCase().includes(word)) return selected
+  const baseIds = new Set(models.map((item) => item.id))
+  const candidates = expandedForApp('claude-code', models)
+    .filter(
+      (item) =>
+        baseIds.has(item.id)
+        && item.sourceId === selected.sourceId
+        && item.id.toLowerCase().includes(word),
+    )
+    .sort(byVersion)
+  return candidates[0] ?? selected
+}
+
+const claudeFamilyRoute = (
+  selected: AvailableModel,
+  models: AvailableModel[],
+  word: string,
+) => claudeModelRoute(claudeFamilyModel(selected, models, word))
+
+function claudeLimits(selected: AvailableModel, models: AvailableModel[]) {
+  const routes = [
+    selected,
+    ...claudeFamilies.map((word) => claudeFamilyModel(selected, models, word)),
   ]
-  const routes = models.filter((item) => ids.includes(item.id))
+  // Non-[1m] routes use CLAUDE_CODE_MAX_CONTEXT_TOKENS directly, while [1m]
+  // routes get a 1M context window in Claude Code.
+  const compactContexts = routes
+    .filter((item) => !isClaude1mModel(item))
+    .map((item) => item.contextWindow ?? 200_000)
+  const context =
+    compactContexts.length > 0 ?
+      Math.min(...compactContexts)
+    : Math.min(selected.contextWindow ?? 200_000, COMPACT_CONTEXT_WINDOW)
   return {
-    context: String(
-      Math.min(...routes.map((item) => item.contextWindow ?? 200_000)),
-    ),
+    context: String(context),
     output: String(
       Math.min(...routes.map((item) => item.maxOutputTokens ?? 8_192)),
     ),
@@ -437,7 +475,15 @@ function deepseekDefinition(profile: DeepSeekProfile): Definition {
     format: deepseekPatchFormat,
     paths: deepseekPaths,
     entries: (model, { models, origin }) =>
-      deepseekEntries(model, models, origin, deepseekReference(profile)),
+      deepseekEntries(
+        model,
+        expandedForApp(
+          profile === 'web' ? 'deepseek' : 'deepseek-desktop',
+          models,
+        ),
+        origin,
+        deepseekReference(profile),
+      ),
     model: (value) => {
       const model = get(value, ['agent-default-model', 'config', 'model'])
       return typeof model === 'string' ? model : null
@@ -461,25 +507,12 @@ const definitions: Record<ConfigurableApp, Definition> = {
         'settings.json',
       ),
     format: jsonFormat,
-    paths: [
-      ['apiKeyHelper'],
-      ...[
-        'ANTHROPIC_BASE_URL',
-        'ANTHROPIC_AUTH_TOKEN',
-        'ANTHROPIC_API_KEY',
-        'ANTHROPIC_MODEL',
-        'ANTHROPIC_DEFAULT_OPUS_MODEL',
-        'ANTHROPIC_DEFAULT_SONNET_MODEL',
-        'ANTHROPIC_DEFAULT_HAIKU_MODEL',
-        'ANTHROPIC_DEFAULT_FABLE_MODEL',
-        'ANTHROPIC_CUSTOM_HEADERS',
-        'CLAUDE_CODE_MAX_CONTEXT_TOKENS',
-        'CLAUDE_CODE_MAX_OUTPUT_TOKENS',
-        ...claudeProviderSwitches,
-        ...claudeAuthOverrides,
-      ].map((name) => ['env', name]),
-    ],
+    paths: [['modelPicker'], ...claudeHelperLegacyPaths],
     entries: (model, { models, origin, key, claudeHelper }) => [
+      {
+        path: ['modelPicker'],
+        value: claudeModelPicker(model, expandedForApp('claude-code', models)),
+      },
       {
         path: ['apiKeyHelper'],
         value: claudeHelper ? claudeHelperCommand(claudeHelper) : undefined,
@@ -508,7 +541,7 @@ const definitions: Record<ConfigurableApp, Definition> = {
           },
           {
             path: ['env', 'ANTHROPIC_DEFAULT_FABLE_MODEL'],
-            value: family(model, models, 'fable'),
+            value: claudeFamilyRoute(model, models, 'fable'),
           },
           {
             path: ['env', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS'],
@@ -516,18 +549,18 @@ const definitions: Record<ConfigurableApp, Definition> = {
           },
         ]
       : []),
-      { path: ['env', 'ANTHROPIC_MODEL'], value: model.id },
+      { path: ['env', 'ANTHROPIC_MODEL'], value: claudeModelRoute(model) },
       {
         path: ['env', 'ANTHROPIC_DEFAULT_OPUS_MODEL'],
-        value: family(model, models, 'opus'),
+        value: claudeFamilyRoute(model, models, 'opus'),
       },
       {
         path: ['env', 'ANTHROPIC_DEFAULT_SONNET_MODEL'],
-        value: family(model, models, 'sonnet'),
+        value: claudeFamilyRoute(model, models, 'sonnet'),
       },
       {
         path: ['env', 'ANTHROPIC_DEFAULT_HAIKU_MODEL'],
-        value: family(model, models, 'haiku'),
+        value: claudeFamilyRoute(model, models, 'haiku'),
       },
       {
         path: ['env', 'ANTHROPIC_CUSTOM_HEADERS'],
@@ -536,12 +569,22 @@ const definitions: Record<ConfigurableApp, Definition> = {
     ],
     model: (value) => {
       const model = get(value, ['env', 'ANTHROPIC_MODEL'])
-      return typeof model === 'string' ? model : null
+      return typeof model === 'string' ? stripClaudeModelSuffix(model) : null
+    },
+    catalogModels: (value) => {
+      const options = get(value, ['modelPicker', 'options'])
+      return Array.isArray(options) ?
+          options.flatMap((item) =>
+            isRecord(item) && typeof item.model === 'string' ?
+              [stripClaudeModelSuffix(item.model)]
+            : [],
+          )
+        : []
     },
     changes: [
       'env.ANTHROPIC_BASE_URL points Claude Code at the local ModelBridge gateway.',
       "Uses only this machine's local credential. With the desktop helper, apiKeyHelper retrieves it on demand without embedding a fixed key.",
-      'env.ANTHROPIC_MODEL and the family aliases select explicit ModelBridge routes on the same source; Haiku also runs background tasks.',
+      'modelPicker lists every available ModelBridge model in /model, including compact (256k) and full-context variants when advertised. env.ANTHROPIC_MODEL and the family aliases select explicit routes on the same source; Haiku also runs background tasks.',
       'With helper authentication, competing credentials, deprecated background model overrides and cloud-provider switches are disabled in settings. Restore puts their previous values back.',
       'Other settings, permissions, hooks, MCP servers and saved sign-ins stay untouched. User settings env values override shell values; project, managed or command-line settings may override this configuration. Restart Claude Code to apply.',
     ],
@@ -555,7 +598,7 @@ const definitions: Record<ConfigurableApp, Definition> = {
         path: ['modelbridge'],
         value: vscodeProviderEntry(
           model,
-          servableForApp('vscode', models),
+          expandedForApp('vscode', models),
           origin,
           key,
         ),
@@ -568,7 +611,7 @@ const definitions: Record<ConfigurableApp, Definition> = {
     catalogModels: (value) =>
       catalogIdsFromList(get(value, ['modelbridge', 'models'])),
     changes: [
-      'Adds a ModelBridge Custom Endpoint provider to VS Code chatLanguageModels.json with every available model routed to its best native API (/v1/responses, /v1/messages or /v1/chat/completions).',
+      'Adds a ModelBridge Custom Endpoint provider to VS Code chatLanguageModels.json with every available model (including compact 256k and full-context variants when advertised) routed to its best native API (/v1/responses, /v1/messages or /v1/chat/completions).',
       "Sends this machine's 127.0.0.1-only key as an x-api-key request header (VS Code reserves apiKey for its own secret storage) and sets statefulResponses: false on Responses models for stateless gateway compatibility.",
       'Places the selected model first in the ModelBridge provider list; pick it from the VS Code Chat model picker after applying.',
       'Preserves other BYOK providers, comments and settings.json untouched. Restore removes only the ModelBridge provider entry.',
@@ -598,7 +641,7 @@ const definitions: Record<ConfigurableApp, Definition> = {
           transport: 'chat_completions',
           default_model: model.id,
           discover_models: false,
-          models: servable(models, 'chat-completions').map((item) => item.id),
+          models: expandedForApp('hermes', models).map((item) => item.id),
           extra_headers: { [APP_HEADER]: 'hermes' },
         },
       },
@@ -643,7 +686,7 @@ const definitions: Record<ConfigurableApp, Definition> = {
           apiKey: key,
           api: 'openai-completions',
           headers: { [APP_HEADER]: 'openclaw' },
-          models: servable(models, 'chat-completions').map((item) => ({
+          models: expandedForApp('openclaw', models).map((item) => ({
             id: item.id,
             name: `${item.name} (${item.sourceLabel})`,
             reasoning: !!item.reasoningEfforts?.length,
@@ -717,7 +760,7 @@ const definitions: Record<ConfigurableApp, Definition> = {
             requireReasoning: false,
           },
           models: Object.fromEntries(
-            servable(models, 'chat-completions').map((item) => [
+            expandedForApp('opencode', models).map((item) => [
               item.id,
               {
                 modelID: item.id,
@@ -973,15 +1016,17 @@ export class AppConfigurations {
   ) {
     if (this.fingerprint(app, value, credential) === applied.fingerprint)
       return true
-    // The fixed-key Claude adapter owned fewer paths before helper setup.
-    return (
-      app === 'claude-code'
-      && !applied.helper
-      && hash(
-        JSON.stringify(
-          claudeLegacyPaths.map((keys) => get(value, keys) ?? null),
-        ),
-      ) === applied.fingerprint
+    if (app !== 'claude-code') return false
+    // Older Claude setups owned fewer paths (fixed-key before helper setup,
+    // and 0.1.12 helper/fixed-key setup before modelPicker was added).
+    const legacy = [
+      ...(!applied.helper ? [claudeLegacyPaths] : []),
+      claudeHelperLegacyPaths,
+    ]
+    return legacy.some(
+      (paths) =>
+        hash(JSON.stringify(paths.map((keys) => get(value, keys) ?? null)))
+        === applied.fingerprint,
     )
   }
 
@@ -1047,10 +1092,7 @@ export class AppConfigurations {
       && this.fingerprintMatches(app, value, saved.applied, credential)
     const appliedModel =
       saved?.applied && models ?
-        models.find(
-          (model) =>
-            model.id === saved.applied?.model && supportsApp(app, model),
-        )
+        resolveContextVariant(servableForApp(app, models), saved.applied.model)
       : undefined
     const missingModel = !!saved?.applied && !!models && !appliedModel
     let catalogStale = false
@@ -1059,28 +1101,33 @@ export class AppConfigurations {
     if (configured && saved?.applied && models) {
       if (definition.catalogModels) {
         const written = new Set(definition.catalogModels(value))
-        const expected = servableForApp(app, models).map((model) => model.id)
+        const expected = expandedForApp(app, models).map((model) => model.id)
         const expectedSet = new Set(expected)
         catalogAdded = expected.filter((id) => !written.has(id)).length
         catalogRemoved = [...written].filter(
           (id) => !expectedSet.has(id),
         ).length
         catalogStale = catalogAdded > 0 || catalogRemoved > 0
-      } else if (app === 'claude-code' && appliedModel) {
-        catalogStale =
-          get(value, ['env', 'ANTHROPIC_DEFAULT_OPUS_MODEL'])
-            !== family(appliedModel, models, 'opus')
+      }
+      if (app === 'claude-code' && appliedModel) {
+        const limits = claudeLimits(appliedModel, models)
+        const aliasesStale =
+          get(value, ['env', 'ANTHROPIC_MODEL'])
+            !== claudeModelRoute(appliedModel)
+          || get(value, ['env', 'ANTHROPIC_DEFAULT_OPUS_MODEL'])
+            !== claudeFamilyRoute(appliedModel, models, 'opus')
           || get(value, ['env', 'ANTHROPIC_DEFAULT_SONNET_MODEL'])
-            !== family(appliedModel, models, 'sonnet')
+            !== claudeFamilyRoute(appliedModel, models, 'sonnet')
           || get(value, ['env', 'ANTHROPIC_DEFAULT_HAIKU_MODEL'])
-            !== family(appliedModel, models, 'haiku')
+            !== claudeFamilyRoute(appliedModel, models, 'haiku')
           || (!!this.claude
             && (get(value, ['env', 'ANTHROPIC_DEFAULT_FABLE_MODEL'])
-              !== family(appliedModel, models, 'fable')
+              !== claudeFamilyRoute(appliedModel, models, 'fable')
               || get(value, ['env', 'CLAUDE_CODE_MAX_CONTEXT_TOKENS'])
-                !== claudeLimits(appliedModel, models).context
+                !== limits.context
               || get(value, ['env', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS'])
-                !== claudeLimits(appliedModel, models).output))
+                !== limits.output))
+        catalogStale = catalogStale || aliasesStale
       }
     }
     return {
@@ -1124,11 +1171,10 @@ export class AppConfigurations {
     options: AppConfigureOptions,
   ): AppConfigurationPreview {
     const definition = definitions[app]
-    const model = options.models.find((item) => item.id === options.modelId)
-    if (!supportsApp(app, model))
-      throw new Error(
-        `Choose an available model that ${appNames[app]} can use.`,
-      )
+    const model = resolveContextVariant(
+      servableForApp(app, options.models),
+      options.modelId,
+    )
     if (!model)
       throw new Error(
         `Choose an available model that ${appNames[app]} can use.`,
@@ -1200,7 +1246,7 @@ export class AppConfigurations {
           'This config targets native Claude Code on this machine, not WSL or SSH. Built-in Chrome and computer-use integrations require eligible Anthropic sign-in; tool permissions are not granted by this setup.',
         )
         warnings.push(
-          'Context and output caps use the smallest advertised limit among the default and family aliases, with conservative 200,000/8,192-token bounds when limits are unknown. This avoids assuming a 1M context window for source-qualified IDs.',
+          'Models with 512k+ context appear as compact (256k) and full-context variants in /model. Compact routes use CLAUDE_CODE_MAX_CONTEXT_TOKENS (200,000/8,192 bounds when unknown), while 1M routes append [1m].',
         )
       }
     }
@@ -1397,28 +1443,28 @@ export class AppConfigurations {
             'Claude helper or gateway paths changed after the preview. Generate a fresh preview.',
           )
         const models = this.claude.models()
-        const model = models.find(
-          (item) =>
-            item.id === prepared.model && item.protocols.includes('messages'),
-        )
+        const expanded = expandedForApp('claude-code', models)
+        const model = expanded.find((item) => item.id === prepared.model)
+        const parsed = definitions[app].format.read(prepared.content ?? '')
+        const written = new Set(definitions[app].catalogModels?.(parsed) ?? [])
+        const limits = model ? claudeLimits(model, models) : null
         if (
           !model
+          || !limits
+          || written.size !== expanded.length
+          || expanded.some((item) => !written.has(item.id))
+          || get(parsed, ['env', 'ANTHROPIC_MODEL']) !== claudeModelRoute(model)
           || claudeFamilies.some(
             (word) =>
-              get(definitions[app].format.read(prepared.content ?? ''), [
+              get(parsed, [
                 'env',
                 `ANTHROPIC_DEFAULT_${word.toUpperCase()}_MODEL`,
-              ]) !== family(model, models, word),
+              ]) !== claudeFamilyRoute(model, models, word),
           )
-          || (model
-            && (get(definitions[app].format.read(prepared.content ?? ''), [
-              'env',
-              'CLAUDE_CODE_MAX_CONTEXT_TOKENS',
-            ]) !== claudeLimits(model, models).context
-              || get(definitions[app].format.read(prepared.content ?? ''), [
-                'env',
-                'CLAUDE_CODE_MAX_OUTPUT_TOKENS',
-              ]) !== claudeLimits(model, models).output))
+          || get(parsed, ['env', 'CLAUDE_CODE_MAX_CONTEXT_TOKENS'])
+            !== limits.context
+          || get(parsed, ['env', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS'])
+            !== limits.output
         )
           throw new Error(
             'Claude models changed after the preview. Generate a fresh preview.',
@@ -1430,7 +1476,7 @@ export class AppConfigurations {
           throw new Error(
             'VS Code gateway address changed after the preview. Generate a fresh preview.',
           )
-        const models = servableForApp('vscode', this.vscode.models())
+        const models = expandedForApp('vscode', this.vscode.models())
         const written = new Set(
           definitions.vscode.catalogModels?.(
             definitions.vscode.format.read(prepared.content ?? ''),

@@ -23,7 +23,20 @@ test.skipIf(
     const provider = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
-      fetch: () => Response.json({ data: [{ id: 'claude-sonnet-5.5' }] }),
+      fetch: () =>
+        Response.json({
+          data: [
+            {
+              id: 'claude-sonnet-5.5',
+              name: 'Claude Sonnet 5.5',
+              modelbridge: {
+                protocol: 'messages',
+                contextWindow: 1_000_000,
+                maxOutputTokens: 64_000,
+              },
+            },
+          ],
+        }),
     })
     try {
       const state = AppState.open(profile)
@@ -151,6 +164,13 @@ test.skipIf(
           if (!written.apiKeyHelper.includes('--modelbridge-credential') || written.env.ANTHROPIC_AUTH_TOKEN !== '')
             throw new Error('Expected helper auth, not an embedded key.')
           if (written.permissions || written.mcpServers) throw new Error('Setup granted permissions.')
+          const pickerModels = (written.modelPicker?.options ?? []).map(item => item.model)
+          if (!written.modelPicker?.replaceBuiltInOptions
+            || !pickerModels.some(id => id.endsWith('/claude-sonnet-5.5'))
+            || !pickerModels.some(id => id.endsWith('/claude-sonnet-5.5-1m[1m]')))
+            throw new Error('Expected 256k and 1M variants in Claude Code modelPicker.')
+          if (written.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS !== '256000')
+            throw new Error('Expected compact 256k context cap for non-[1m] routes.')
           const output = process.env.MODELBRIDGE_TEST_CLAUDE_SCREENSHOTS
           if (output) {
             fs.mkdirSync(output, { recursive: true })

@@ -85,7 +85,20 @@ test.skipIf(
     const provider = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
-      fetch: () => Response.json({ data: [{ id: 'gpt-5.4' }] }),
+      fetch: () =>
+        Response.json({
+          data: [
+            {
+              id: 'gpt-5.4',
+              name: 'GPT-5.4',
+              modelbridge: {
+                protocol: 'responses',
+                contextWindow: 1_000_000,
+                maxOutputTokens: 64_000,
+              },
+            },
+          ],
+        }),
     })
     try {
       const state = AppState.open(profile)
@@ -223,6 +236,10 @@ test.skipIf(
             throw new Error('Missing x-modelbridge-app header.')
           if ('apiKey' in mb || !mb.models[0].requestHeaders['x-api-key'])
             throw new Error('VS Code must receive the local key as an x-api-key header, not apiKey.')
+          if (mb.models.length !== 2
+            || !mb.models.some(m => m.id.endsWith('/gpt-5.4') && m.contextWindow === 256000)
+            || !mb.models.some(m => m.id.endsWith('/gpt-5.4-1m') && m.contextWindow === 1000000))
+            throw new Error('Expected 256k and 1M variants in VS Code chatLanguageModels.json.')
 
           const output = process.env.MODELBRIDGE_TEST_VSCODE_SCREENSHOTS
           if (output) {

@@ -7,28 +7,45 @@ The new desktop structure retains the original Copilot API's direct
 authentication, token exchange, forwarding and protocol translations.
 **There is no Copilot SDK integration.**
 
-**Development pre-release: 0.1.12**, the latest ModelBridge release.
+**Development pre-release: 0.1.13**, the latest ModelBridge release.
 
 I download the unsigned Windows downloads from the
-[ModelBridge 0.1.12 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.12):
+[ModelBridge 0.1.13 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.13):
 
-- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.12/ModelBridge.Setup.0.1.12.exe)
-- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.12/ModelBridge.Setup.0.1.12.exe.sha256)
-- [ModelBridge Host portable EXE](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.12/ModelBridgeHost.0.1.12.exe)
-- [ModelBridge Host SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.12/ModelBridgeHost.0.1.12.exe.sha256)
+- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.13/ModelBridge.Setup.0.1.13.exe)
+- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.13/ModelBridge.Setup.0.1.13.exe.sha256)
+- [ModelBridge Host portable EXE](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.13/ModelBridgeHost.0.1.13.exe)
+- [ModelBridge Host SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.13/ModelBridgeHost.0.1.13.exe.sha256)
 
-I compare `Get-FileHash .\ModelBridge.Setup.0.1.12.exe -Algorithm SHA256`
+I compare `Get-FileHash .\ModelBridge.Setup.0.1.13.exe -Algorithm SHA256`
 with the downloaded checksum before running the installer. Windows may warn
 about an unknown publisher because this development build is not code-signed.
 I use the same installer on the host and client machines, or run the portable
-`ModelBridgeHost.0.1.12.exe` on a host-only machine. If 0.1.3 or later is
-installed, I can use **Update to 0.1.12** in the app instead of reinstalling.
+`ModelBridgeHost.0.1.13.exe` on a host-only machine. If 0.1.3 or later is
+installed, I can use **Update to 0.1.13** in the app instead of reinstalling.
 
 To build the unsigned Windows development installer locally, I run
 `bun run --cwd apps/modelbridge package:win`. Its output is
-`apps/modelbridge/release/ModelBridge.Setup.0.1.12.exe`. This is a test
+`apps/modelbridge/release/ModelBridge.Setup.0.1.13.exe`. This is a test
 candidate, not a verified production release; installation/upgrade/uninstall
 and the real two-machine acceptance test are still pending.
+
+## What's new in 0.1.13: Context-size variants across all apps
+
+- **Shared 256k and full-context (`-1m` / `-512k`) model variants across all
+  protocols.** High-context models (`>= 512k`) now expand into paired `256k`
+  and full-context variants across `/v1/responses`, `/v1/messages`, and
+  `/v1/chat/completions`, plus Claude Code's trailing `[1m]` suffix, while
+  keeping `/v1/models` canonical and preserving source-sharing boundaries.
+- **Claude Code, VS Code, and all configured apps aligned with Codex.** Claude
+  Code setup now writes a top-level `modelPicker` with `(256k)` and full-context
+  choices, routes `>= 1M` models with `[1m]`, and sets
+  `CLAUDE_CODE_MAX_CONTEXT_TOKENS` for compact routes while preserving clean
+  upgrades from `0.1.12`. VS Code `chatLanguageModels.json`, Hermes, OpenClaw,
+  OpenCode, and DeepSeek all expose matching `(256k)` and full-context variants.
+- **Apps and Codex UI pickers updated.** Setup default-model selectors and
+  connection-details model ID lists now surface expanded context variants while
+  keeping manual probes and model sweeps on canonical base models.
 
 ## What's new in 0.1.12: Claude Code & VS Code discovery and setup
 

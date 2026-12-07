@@ -310,3 +310,96 @@ test('VS Code integration tracks origin staleness, edition switching, apply veri
   await configs.apply(configs.restore('vscode').id, 'vscode')
   expect(fs.existsSync(insidersFile)).toBe(false)
 })
+
+test('VS Code setup expands >=512k models into 256k and full-context variants and accepts -1m defaults', async () => {
+  const { home, vault, env } = fixture()
+  const largeModels: AvailableModel[] = [
+    {
+      id: 'src/claude-opus-5.5',
+      name: 'Claude Opus 5.5',
+      sourceId: 'src',
+      sourceLabel: 'GitHub Copilot',
+      protocol: 'responses',
+      upstreamProtocol: 'messages',
+      protocols: ['responses', 'messages', 'chat-completions'],
+      supportsTools: true,
+      inputModalities: ['text', 'image'],
+      contextWindow: 1_000_000,
+      maxOutputTokens: 64_000,
+    },
+    {
+      id: 'src/mid-512',
+      name: 'Mid 512',
+      sourceId: 'src',
+      sourceLabel: 'GitHub Copilot',
+      protocol: 'chat-completions',
+      protocols: ['chat-completions'],
+      contextWindow: 512_000,
+      maxOutputTokens: 32_000,
+    },
+    models[0],
+  ]
+  const configs = new AppConfigurations(vault, env, home, undefined, {
+    configPath: () => null,
+    verify: () => Promise.resolve(),
+    models: () => largeModels,
+    origin: () => origin,
+  })
+
+  const preview = configs.preview('vscode', {
+    modelId: 'src/claude-opus-5.5-1m',
+    models: largeModels,
+    origin,
+    key,
+  })
+  await configs.apply(preview.id, 'vscode')
+
+  const file = configs.configPath('vscode')
+  const parsed = parseJsonc(fs.readFileSync(file, 'utf8')) as Array<{
+    models: Array<{
+      id: string
+      name: string
+      apiType: string
+      contextWindow: number
+      maxInputTokens: number
+      maxOutputTokens: number
+    }>
+  }>
+  const written = parsed[0].models
+  expect(written.map((item) => item.id)).toEqual([
+    'src/claude-opus-5.5-1m',
+    'src/claude-opus-5.5',
+    'src/mid-512',
+    'src/mid-512-512k',
+    'src/gpt-5.4',
+  ])
+  expect(written[0]).toMatchObject({
+    id: 'src/claude-opus-5.5-1m',
+    name: 'Claude Opus 5.5 (1M) (GitHub Copilot)',
+    apiType: 'messages',
+    contextWindow: 1_000_000,
+    maxInputTokens: 936_000,
+    maxOutputTokens: 64_000,
+  })
+  expect(written[1]).toMatchObject({
+    id: 'src/claude-opus-5.5',
+    name: 'Claude Opus 5.5 (256k) (GitHub Copilot)',
+    apiType: 'messages',
+    contextWindow: 256_000,
+    maxInputTokens: 192_000,
+    maxOutputTokens: 64_000,
+  })
+  expect(written[3]).toMatchObject({
+    id: 'src/mid-512-512k',
+    name: 'Mid 512 (512k) (GitHub Copilot)',
+    contextWindow: 512_000,
+    maxInputTokens: 480_000,
+    maxOutputTokens: 32_000,
+  })
+  expect(configs.status('vscode', largeModels)).toMatchObject({
+    configured: true,
+    missingModel: false,
+    catalogStale: false,
+    model: 'src/claude-opus-5.5-1m',
+  })
+})

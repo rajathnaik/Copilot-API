@@ -1,5 +1,8 @@
 import { useEffect, useState } from 'react'
-import type { AvailableModel } from '@modelbridge/runtime/contracts'
+import {
+  expandContextVariants,
+  type AvailableModel,
+} from '@modelbridge/runtime/contracts'
 import type {
   CodexConfigurationStatus,
   CodexPreview,
@@ -16,7 +19,9 @@ export function CodexPanel({ models }: { models: AvailableModel[] }) {
   const [preview, setPreview] = useState<CodexPreview | null>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const responses = models.filter((item) => item.protocol === 'responses')
+  const responses = expandContextVariants(
+    models.filter((item) => item.protocol === 'responses'),
+  )
   async function run<T>(
     operation: () => Promise<Result<T>>,
     accept: (value: T) => void,
@@ -51,9 +56,10 @@ export function CodexPanel({ models }: { models: AvailableModel[] }) {
         ),
       )
   }, [modelKey])
+  const current = responses.find((item) => item.id === status?.effective.model)
   const selected =
     responses.some((item) => item.id === model) ? model : (
-      (responses[0]?.id ?? '')
+      (current?.id ?? responses[0]?.id ?? '')
     )
   return (
     <section>

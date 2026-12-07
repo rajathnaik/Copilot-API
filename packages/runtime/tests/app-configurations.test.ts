@@ -594,3 +594,52 @@ test('Claude Code reports stale aliases when a newer family model is discovered'
     false,
   )
 })
+
+test.each([
+  'hermes',
+  'openclaw',
+  'opencode',
+  'deepseek',
+  'deepseek-desktop',
+] as const)(
+  '%s expands >=512k models into 256k and full-context variants and accepts -1m defaults',
+  async (app) => {
+    const { configurations } = fixture()
+    const large = [
+      model('claude-opus-5.5', {
+        name: 'Claude Opus 5.5',
+        contextWindow: 1_000_000,
+        maxOutputTokens: 64_000,
+      }),
+      model('gpt-5.4', {
+        name: 'GPT-5.4',
+        contextWindow: 400_000,
+        maxOutputTokens: 32_000,
+      }),
+    ]
+    const preview = configurations.preview(app, {
+      modelId: 'host/claude-opus-5.5-1m',
+      models: large,
+      origin,
+      key,
+    })
+    await configurations.apply(preview.id, app)
+    const text = fs.readFileSync(configurations.configPath(app), 'utf8')
+    expect(text).toContain('host/claude-opus-5.5-1m')
+    expect(text).toContain('host/claude-opus-5.5')
+    expect(text).toContain('host/gpt-5.4')
+    if (app !== 'hermes') {
+      expect(text).toContain('Claude Opus 5.5 (256k)')
+      expect(text).toContain('Claude Opus 5.5 (1M)')
+      expect(text).toContain('256000')
+      expect(text).toContain('1000000')
+    }
+    expect(configurations.status(app, large)).toMatchObject({
+      configured: true,
+      missingModel: false,
+      catalogStale: false,
+      catalogAdded: 0,
+      catalogRemoved: 0,
+    })
+  },
+)

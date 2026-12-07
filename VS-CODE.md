@@ -34,7 +34,10 @@ ModelBridge created it and nothing else was added) and does not require VS Code
 to remain installed.
 
 Each available ModelBridge model is added with its exact source-qualified ID
-and routed to its best native API:
+and routed to its best native API. Just like Codex, models advertising a 512k+
+context window are exposed as both a compact `(256k)` entry and a full-context
+variant (`-1m`, `-512k`, etc.) so you can switch context sizes directly in VS
+Code Chat's model picker:
 
 - Native Responses models use `/v1/responses` with `apiType: "responses"` and
   `statefulResponses: false` so stateless gateway requests do not fail on
