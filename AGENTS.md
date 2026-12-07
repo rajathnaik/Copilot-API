@@ -51,7 +51,7 @@
 
 ## Product scope and releases
 
-- `0.1.14` (a pre-release) is a development foundation, not a shipped universal product.
+- `0.1.15` (a pre-release) is a development foundation, not a shipped universal product.
   Direct Copilot hosting and revision-safe Codex configuration are implemented
   with synthetic/native isolated checks. Do not claim real subscription,
   tunnel or two-machine acceptance before live verification. Additional harness
@@ -73,6 +73,8 @@
   proprietary Microsoft CLI. Do not bundle or auto-download it; retain the
   manual Microsoft instructions/recheck flow, gate hosting with offline
   `--help` validation, and allow client-only installation without the CLI.
+  I can run the standalone bundle's prerequisite batch file separately to
+  check for the CLI and explicitly approve an install via WinGet.
 - A credential helper tested only after the desktop exits can pass while
   first-run concurrent retrieval fails. Test applying Codex settings while the
   app is still running. Credentials are deliberately plain JSON (owner decision:
