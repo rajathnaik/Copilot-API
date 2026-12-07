@@ -91,6 +91,15 @@ jobs:
           $bundleZip = "apps/modelbridge/release/$env:HOST_BUNDLE"
           if (Test-Path -LiteralPath $bundleZip) { Remove-Item -LiteralPath $bundleZip -Force }
           Compress-Archive -Path 'apps/modelbridge-host/release/ModelBridgeHost-bundle/*' -DestinationPath $bundleZip -Force
+          $archive = [IO.Compression.ZipFile]::OpenRead((Get-Item -LiteralPath $bundleZip).FullName)
+          try {
+            $prerequisites = $archive.GetEntry('Install-ModelBridgeHost-Prerequisites.bat')
+            if ($null -eq $prerequisites -or $prerequisites.Length -eq 0) {
+              throw 'The host bundle ZIP must include its prerequisite script.'
+            }
+          } finally {
+            $archive.Dispose()
+          }
           foreach ($name in $env:INSTALLER, $env:HOST_EXE, $env:HOST_BUNDLE) {
             $file = (Get-Item -LiteralPath "apps/modelbridge/release/$name").FullName
             $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()

@@ -85,6 +85,17 @@ fs.writeFileSync(
   'utf8',
 )
 
+const prerequisitesName = 'Install-ModelBridgeHost-Prerequisites.bat'
+const prerequisitesBat = path.join(bundleDir, prerequisitesName)
+const prerequisitesSource = fs.readFileSync(
+  path.join(scriptDir, prerequisitesName),
+  'utf8',
+)
+fs.writeFileSync(
+  prerequisitesBat,
+  prerequisitesSource.replace(/\r?\n/g, '\r\n'),
+)
+
 // 5. Write concise drop-in README.
 const readmeTxt = path.join(bundleDir, 'README.txt')
 fs.writeFileSync(
@@ -100,6 +111,9 @@ fs.writeFileSync(
     'Prerequisites:',
     '  - Node.js 22+ (node on PATH)',
     '  - Microsoft Dev Tunnels CLI (devtunnel on PATH)',
+    `  I run ${prerequisitesName} to check both.`,
+    '  It asks before installing missing tools via WinGet. The Node.js',
+    '  installer may ask for administrator approval.',
     '',
     'Quick Start:',
     '  Double-click Start-ModelBridgeHost.cmd, or run:',
@@ -121,7 +135,13 @@ fs.writeFileSync(
   'utf8',
 )
 
-const files = [hostBundle, launcherBundle, startCmd, readmeTxt]
+const files = [
+  hostBundle,
+  launcherBundle,
+  startCmd,
+  prerequisitesBat,
+  readmeTxt,
+]
 let totalBytes = 0
 for (const file of files) {
   const bytes = fs.statSync(file).size
