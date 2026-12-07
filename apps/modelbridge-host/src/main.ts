@@ -1,4 +1,5 @@
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { HostRuntime, hostVersion } from './host-runtime'
 import {
   handOffToRunningInstance,
@@ -180,8 +181,22 @@ export async function runCli(
   }
 }
 
-const isDirectEntry =
-  typeof Bun !== 'undefined' && Bun.main === import.meta.path
-if (isDirectEntry) {
+function isDirectSourceEntry(): boolean {
+  const entry =
+    typeof Bun !== 'undefined' && Bun.main ? Bun.main : process.argv[1]
+  if (!entry) return false
+  try {
+    const resolvedEntry = path.resolve(entry)
+    const resolvedSelf = path.resolve(fileURLToPath(import.meta.url))
+    return (
+      resolvedEntry === resolvedSelf
+      && path.basename(resolvedEntry).toLowerCase() === 'main.ts'
+    )
+  } catch {
+    return false
+  }
+}
+
+if (isDirectSourceEntry()) {
   void runCli()
 }

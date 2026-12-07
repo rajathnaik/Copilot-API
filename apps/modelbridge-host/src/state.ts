@@ -1,5 +1,4 @@
 import { randomBytes } from 'node:crypto'
-import os from 'node:os'
 import path from 'node:path'
 import { z } from 'zod'
 import {
@@ -19,6 +18,9 @@ import {
   premiumLimitsSchema,
   type PremiumLimits,
 } from '@modelbridge/runtime/limits'
+import { defaultDataDir } from './paths'
+
+export { defaultDataDir }
 
 export const defaultHostPort = 4323
 export const remoteAccessKeyId = 'remote-access'
@@ -39,16 +41,6 @@ const hostStateSchema = z
   .strict()
 
 export type HostState = z.infer<typeof hostStateSchema>
-
-export function defaultDataDir(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.MODELBRIDGE_HOST_DATA_DIR?.trim())
-    return path.resolve(env.MODELBRIDGE_HOST_DATA_DIR.trim())
-  if (process.platform === 'win32') {
-    const appData = env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming')
-    return path.join(appData, 'ModelBridgeHost')
-  }
-  return path.join(os.homedir(), '.config', 'modelbridge-host')
-}
 
 export function generateApiKey(): string {
   return `mbh_${randomBytes(24).toString('hex')}`

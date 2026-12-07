@@ -78,7 +78,9 @@ test('only published ModelBridge releases can attach validated Windows assets', 
   expect(source).toContain('bun install --frozen-lockfile')
   expect(source).toContain('bun run test')
   expect(source).toContain('bun run --cwd apps/modelbridge package:win')
+  expect(source).toContain('bun run build:host:bundle')
   expect(source).toContain('sha256sum --check "$INSTALLER.sha256"')
+  expect(source).toContain('sha256sum --check "$HOST_BUNDLE.sha256"')
   expect(source).not.toContain('--clobber')
 })
 
@@ -104,6 +106,32 @@ test('the Electron main process never blocks on synchronous child processes', ()
     expect(fs.readFileSync(path.join(directory, name), 'utf8')).not.toMatch(
       /\b(?:spawnSync|execFileSync|execSync)\b/u,
     )
+})
+
+test('production code across desktop, host, and runtime avoids EDR-triggering patterns and sleep overrides', () => {
+  const forbidden =
+    /-EncodedCommand\b|-WindowStyle\s+Hidden\b|-ExecutionPolicy\s+Bypass\b|\bwscript\b|\bcscript\b|\.vbs\b|\bschtasks\b|\bpowerSaveBlocker\b|\bSetThreadExecutionState\b|Add-Type\s+-(?:TypeDefinition|MemberDefinition)\b/iu
+  const roots = [
+    path.join(root, 'packages', 'runtime', 'src'),
+    path.join(root, 'apps', 'modelbridge', 'electron'),
+    path.join(root, 'apps', 'modelbridge', 'src'),
+    path.join(root, 'apps', 'modelbridge-host', 'src'),
+  ]
+  const visit = (directory: string) => {
+    for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+      const file = path.join(directory, entry.name)
+      if (entry.isDirectory()) visit(file)
+      else if (/\.(?:ts|tsx|js|mjs|cjs)$/u.test(entry.name)) {
+        const source = fs.readFileSync(file, 'utf8')
+        const match = forbidden.exec(source)
+        expect(
+          match,
+          `Disallowed IT/EDR or sleep-override pattern "${match?.[0] ?? ''}" in ${path.relative(root, file)}`,
+        ).toBeNull()
+      }
+    }
+  }
+  for (const dir of roots) visit(dir)
 })
 
 test('documentation keeps legal attribution and identifies unsigned development downloads', () => {
