@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { CopilotProvider } from '../providers/copilot'
-import { codexFullContextSlug } from '../harnesses/codex-catalog'
+import {
+  CLAUDE_1M_CONTEXT_SUFFIX,
+  CLAUDE_1M_CONTEXT_THRESHOLD,
+  fullContextVariantId,
+} from '../harnesses/context-variants'
 import {
   sourceInputSchema,
   sourceSchema,
@@ -223,16 +227,41 @@ export class SourceService {
   }
 
   resolve(id: string, sharedOnly = false) {
+    const exact = this.findExact(id, sharedOnly)
+    if (exact) return exact
+    const variant = this.findVariant(id, sharedOnly)
+    if (variant) return variant
+    // Claude Code appends [1m] for 1M-context custom routes; accept it even if
+    // a client forwards the suffix directly, but only for models advertising >=1M.
+    if (id.endsWith(CLAUDE_1M_CONTEXT_SUFFIX)) {
+      const stripped = id.slice(0, -CLAUDE_1M_CONTEXT_SUFFIX.length)
+      const match =
+        this.findExact(stripped, sharedOnly)
+        ?? this.findVariant(stripped, sharedOnly)
+      if (
+        match
+        && (match.model.contextWindow ?? 0) >= CLAUDE_1M_CONTEXT_THRESHOLD
+      )
+        return match
+    }
+    return null
+  }
+
+  private findExact(id: string, sharedOnly: boolean) {
     for (const source of this.sources) {
       const model = this.availableModels(source, sharedOnly).find(
         (candidate) => `${source.id}/${candidate.id}` === id,
       )
       if (model) return { source, model }
     }
+    return null
+  }
+
+  private findVariant(id: string, sharedOnly: boolean) {
     for (const source of this.sources) {
       const model = this.availableModels(source, sharedOnly).find(
         (candidate) =>
-          codexFullContextSlug(`${source.id}/${candidate.id}`, candidate)
+          fullContextVariantId(`${source.id}/${candidate.id}`, candidate)
           === id,
       )
       if (model) return { source, model }

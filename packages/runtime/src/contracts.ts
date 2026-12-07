@@ -1,5 +1,15 @@
 import { z } from 'zod'
 import { premiumLimitsSchema } from './usage/premium-limits'
+export {
+  CLAUDE_1M_CONTEXT_SUFFIX,
+  CLAUDE_1M_CONTEXT_THRESHOLD,
+  COMPACT_CONTEXT_WINDOW,
+  CONTEXT_VARIANT_THRESHOLD,
+  expandContextVariants,
+  formatContextVariant,
+  fullContextVariantId,
+  resolveContextVariant,
+} from './harnesses/context-variants'
 
 export const protocolSchema = z.enum([
   'responses',
