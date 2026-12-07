@@ -5,6 +5,7 @@ import type {
   ConfigurableApp,
 } from '@modelbridge/runtime/apps'
 import {
+  expandContextVariants,
   preferredVsCodeProtocol,
   type AvailableModel,
   type Role,
@@ -54,11 +55,12 @@ export function AppsPanel({
 }) {
   const [appId, setAppId] = useState(apps[0].id)
   const info = apps.find((item) => item.id === appId) ?? apps[0]
-  const models = status.models.filter((model) =>
+  const baseModels = status.models.filter((model) =>
     info.id === 'vscode' ?
       model.protocols.length > 0
     : model.protocols.includes(info.protocol),
   )
+  const models = expandContextVariants(baseModels)
   const base =
     info.protocol === 'messages' || info.id === 'vscode' ?
       gatewayBase(status.localUrl)
@@ -112,7 +114,7 @@ export function AppsPanel({
           key={info.id}
           info={info}
           origin={gatewayBase(status.localUrl)}
-          models={models}
+          models={baseModels}
         />
       }
       <ConnectionTest
@@ -120,7 +122,7 @@ export function AppsPanel({
         info={info}
         status={status}
         role={role}
-        models={models}
+        models={baseModels}
         onTry={onTry}
       />
     </section>

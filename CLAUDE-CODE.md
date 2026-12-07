@@ -35,10 +35,14 @@ command. Spaces are supported.
 Setup sets the gateway origin without `/v1`, pins the default and
 Opus/Sonnet/Haiku/Fable aliases to explicit routes on the selected source, and
 disables competing authentication and cloud-provider environment values in
-the settings file. If a family is missing, its alias uses the selected model
-with a preview warning. It never silently uses another account. Conservative
-context/output limits cover the default and aliases, avoiding a guessed 1M
-context for source-qualified IDs.
+the settings file. It also populates `modelPicker` (`replaceBuiltInOptions: true`)
+with every available ModelBridge model for `/model`. Just like Codex, models
+advertising 512k+ context appear as both a compact `(256k)` route and a
+full-context variant (`-1m`, `-512k`, etc.). Models with a 1M+ window append
+`[1m]` so Claude Code enables 1M context on those choices, while compact routes
+use `CLAUDE_CODE_MAX_CONTEXT_TOKENS` (256,000 for split models, or conservative
+200,000/8,192 bounds when limits are unknown). If a family is missing, its alias
+uses the selected model with a preview warning and never silently switches accounts.
 
 Moved executable/data paths, gateway changes and stale model aliases prompt
 an update. Apply rechecks the installation, helper and model selection.
