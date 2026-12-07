@@ -47,7 +47,7 @@ $script:iconStream = $null
 
 function Emit-Event([string]$name) {
   try {
-    [Console]::Out.WriteLine(('{"event":"' + $name + '"}'))
+    [Console]::Out.WriteLine((@{ event = $name } | ConvertTo-Json -Compress))
     [Console]::Out.Flush()
   } catch {}
 }
@@ -255,6 +255,16 @@ function buildTraySummary(snapshot: HostSnapshot) {
   }
 }
 
+export function buildTraySpawnArgs(parentPid: number): string[] {
+  return [
+    '-NoProfile',
+    '-NonInteractive',
+    '-STA',
+    '-Command',
+    buildTrayPowerShellScript(parentPid),
+  ]
+}
+
 export function startTrayBridge(options: {
   onEvent: (event: TrayEventName) => void
   onError?: (message: string) => void
@@ -273,26 +283,11 @@ export function startTrayBridge(options: {
     return null
   }
 
-  const encoded = Buffer.from(
-    buildTrayPowerShellScript(process.pid),
-    'utf16le',
-  ).toString('base64')
-
   let child: ChildProcessWithoutNullStreams
   try {
-    child = spawn(
-      psExe,
-      [
-        '-NoProfile',
-        '-NonInteractive',
-        '-WindowStyle',
-        'Hidden',
-        '-STA',
-        '-EncodedCommand',
-        encoded,
-      ],
-      { windowsHide: true },
-    )
+    child = spawn(psExe, buildTraySpawnArgs(process.pid), {
+      windowsHide: true,
+    })
   } catch (error) {
     options.onError?.(
       `Failed to start tray helper: ${error instanceof Error ? error.message : String(error)}`,

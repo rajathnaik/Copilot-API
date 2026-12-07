@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   createWindowsStartupManager,
+  formatLauncherStartupCommand,
   formatStartupCommand,
   parseRegistryValue,
 } from '../src/startup'
@@ -91,5 +92,56 @@ describe('WindowsStartupManager', () => {
     const disabled = await mgr.setEnabled(false)
     expect(disabled.enabled).toBe(false)
     expect(reg.value).toBeNull()
+  })
+
+  test('formats and registers HKCU Run entry when running via host-launcher.mjs on node.exe', async () => {
+    expect(
+      formatLauncherStartupCommand(
+        'C:\\Program Files\\nodejs\\node.exe',
+        'C:\\Tools\\ModelBridgeHost-bundle\\host-launcher.mjs',
+        'D:\\Profiles\\Host',
+      ),
+    ).toBe(
+      '"C:\\Program Files\\nodejs\\node.exe" "C:\\Tools\\ModelBridgeHost-bundle\\host-launcher.mjs" start --background --data-dir "D:\\Profiles\\Host"',
+    )
+
+    const reg: { value: string | null } = { value: null }
+    const mgr = createWindowsStartupManager({
+      platform: 'win32',
+      executablePath: 'C:\\Program Files\\nodejs\\node.exe',
+      launcherScript: 'C:\\Tools\\ModelBridgeHost-bundle\\host-launcher.mjs',
+      runRegistry: (args) => {
+        const sub = args[0]
+        if (sub === 'query') {
+          if (!reg.value)
+            return Promise.resolve({ code: 1, stdout: '', stderr: '' })
+          return Promise.resolve({
+            code: 0,
+            stdout: `    ModelBridgeHost    REG_SZ    ${reg.value}\r\n`,
+            stderr: '',
+          })
+        }
+        if (sub === 'add') {
+          const dIndex = args.indexOf('/d')
+          reg.value = dIndex >= 0 ? args[dIndex + 1] : null
+          return Promise.resolve({ code: 0, stdout: '', stderr: '' })
+        }
+        if (sub === 'delete') {
+          reg.value = null
+          return Promise.resolve({ code: 0, stdout: '', stderr: '' })
+        }
+        return Promise.resolve({ code: 1, stdout: '', stderr: '' })
+      },
+    })
+
+    const initial = await mgr.status()
+    expect(initial.supported).toBe(true)
+    expect(initial.enabled).toBe(false)
+
+    const enabled = await mgr.setEnabled(true)
+    expect(enabled.enabled).toBe(true)
+    expect(reg.value).toBe(
+      '"C:\\Program Files\\nodejs\\node.exe" "C:\\Tools\\ModelBridgeHost-bundle\\host-launcher.mjs" start --background',
+    )
   })
 })

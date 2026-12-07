@@ -46,11 +46,28 @@ const defaultRegRunner: RegistryRunner = (args) =>
     )
   })
 
+export const launcherScriptEnvVar = 'MODELBRIDGE_HOST_LAUNCHER_SCRIPT'
+
 export function formatStartupCommand(
   executablePath: string,
   dataDir?: string,
 ): string {
   const parts = [`"${executablePath}"`, '--background']
+  if (dataDir) parts.push('--data-dir', `"${dataDir}"`)
+  return parts.join(' ')
+}
+
+export function formatLauncherStartupCommand(
+  runtimeExecutablePath: string,
+  launcherScriptPath: string,
+  dataDir?: string,
+): string {
+  const parts = [
+    `"${runtimeExecutablePath}"`,
+    `"${launcherScriptPath}"`,
+    'start',
+    '--background',
+  ]
   if (dataDir) parts.push('--data-dir', `"${dataDir}"`)
   return parts.join(' ')
 }
@@ -84,6 +101,7 @@ export function parseRegistryValue(
 export function createWindowsStartupManager(
   options: {
     executablePath?: string
+    launcherScript?: string
     customDataDir?: string
     platform?: NodeJS.Platform
     runRegistry?: RegistryRunner
@@ -91,6 +109,9 @@ export function createWindowsStartupManager(
 ): StartupManager {
   const platform = options.platform ?? process.platform
   const executablePath = options.executablePath ?? process.execPath
+  const launcherScript =
+    options.launcherScript
+    ?? (process.env[launcherScriptEnvVar]?.trim() || undefined)
   const runRegistry = options.runRegistry ?? defaultRegRunner
 
   const readCurrent = async (): Promise<string | null> => {
@@ -113,13 +134,13 @@ export function createWindowsStartupManager(
           command: null,
           reason: 'Start with Windows is only available on Windows.',
         }
-      if (!isCompiledExecutable(executablePath))
+      if (!launcherScript && !isCompiledExecutable(executablePath))
         return {
           supported: false,
           enabled: false,
           command: null,
           reason:
-            'Run the compiled ModelBridgeHost.exe to enable Start with Windows.',
+            'Run ModelBridgeHost.exe or the standalone host-launcher.mjs bundle to enable Start with Windows.',
         }
       const command = await readCurrent()
       return {
@@ -137,10 +158,14 @@ export function createWindowsStartupManager(
           current.reason ?? 'Start with Windows is not available here.',
         )
       if (enabled) {
-        const command = formatStartupCommand(
-          executablePath,
-          options.customDataDir,
-        )
+        const command =
+          launcherScript ?
+            formatLauncherStartupCommand(
+              executablePath,
+              launcherScript,
+              options.customDataDir,
+            )
+          : formatStartupCommand(executablePath, options.customDataDir)
         const result = await runRegistry([
           'add',
           startupRegistryKey,

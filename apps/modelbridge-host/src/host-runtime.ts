@@ -25,6 +25,7 @@ import {
   type PremiumLimits,
 } from '@modelbridge/runtime/limits'
 import { UsageLedger, type UsageTotals } from '@modelbridge/runtime/usage'
+import { hostVersion } from './paths'
 import {
   createWindowsStartupManager,
   type StartupManager,
@@ -32,7 +33,7 @@ import {
 } from './startup'
 import { HostStateStore } from './state'
 
-export const hostVersion = '0.1.13'
+export { hostVersion }
 
 export type HostStateSummary =
   | 'sharing'
