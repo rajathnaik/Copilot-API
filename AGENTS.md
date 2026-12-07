@@ -51,7 +51,7 @@
 
 ## Product scope and releases
 
-- `0.1.13` (a pre-release) is a development foundation, not a shipped universal product.
+- `0.1.14` (a pre-release) is a development foundation, not a shipped universal product.
   Direct Copilot hosting and revision-safe Codex configuration are implemented
   with synthetic/native isolated checks. Do not claim real subscription,
   tunnel or two-machine acceptance before live verification. Additional harness
@@ -124,3 +124,11 @@
   the process keeps running. `TunnelWatchdog` checks `hostConnections()` on
   events, confirms twice before restarting, and never restarts after a failed
   check. Keep periodic checks opt-in (the default is Off).
+- Keep both the main ModelBridge desktop app and the standalone host free of
+  enterprise IT/EDR triggers and admin dependencies: never use `-EncodedCommand`,
+  `-WindowStyle Hidden`, `-ExecutionPolicy Bypass`, `wscript`/`cscript`/`.vbs`,
+  `schtasks`, inline C# `Add-Type`, or sleep/Modern Standby overrides
+  (`powerSaveBlocker`, `SetThreadExecutionState`). Let Windows sleep normally
+  and rely on wake reconnects (`powerMonitor` / `PowerModeChanged` +
+  `TunnelWatchdog`). Credit limits must remain soft (warn-only), never
+  hard-blocking model requests.

@@ -1,6 +1,6 @@
 {
   "name": "modelbridge-workspace",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "repository": "github:rajathnaik/Copilot-API",
   "private": true,
   "type": "module",
@@ -11,6 +11,7 @@
     "cli": "node apps/modelbridge/out/main/cli.js",
     "build": "bun run --cwd apps/modelbridge build",
     "build:host": "bun run --cwd apps/modelbridge-host build",
+    "build:host:bundle": "bun run --cwd apps/modelbridge-host build:bundle",
     "lint": "eslint --cache .",
     "lint:all": "bun run lint && bun run --cwd packages/runtime lint && bun run --cwd apps/modelbridge lint && bun run --cwd apps/modelbridge-host lint",
     "typecheck": "tsc --noEmit",

@@ -7,28 +7,47 @@ The new desktop structure retains the original Copilot API's direct
 authentication, token exchange, forwarding and protocol translations.
 **There is no Copilot SDK integration.**
 
-**Development pre-release: 0.1.13**, the latest ModelBridge release.
+**Development pre-release: 0.1.14**, the latest ModelBridge release.
 
 I download the unsigned Windows downloads from the
-[ModelBridge 0.1.13 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.13):
+[ModelBridge 0.1.14 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.14):
 
-- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.13/ModelBridge.Setup.0.1.13.exe)
-- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.13/ModelBridge.Setup.0.1.13.exe.sha256)
-- [ModelBridge Host portable EXE](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.13/ModelBridgeHost.0.1.13.exe)
-- [ModelBridge Host SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.13/ModelBridgeHost.0.1.13.exe.sha256)
+- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.14/ModelBridge.Setup.0.1.14.exe)
+- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.14/ModelBridge.Setup.0.1.14.exe.sha256)
+- [ModelBridge Host portable EXE](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.14/ModelBridgeHost.0.1.14.exe)
+- [ModelBridge Host SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.14/ModelBridgeHost.0.1.14.exe.sha256)
+- [ModelBridge Host standalone Node bundle (~350 KB zip)](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.14/ModelBridgeHost-bundle.0.1.14.zip)
+- [ModelBridge Host standalone bundle SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.14/ModelBridgeHost-bundle.0.1.14.zip.sha256)
 
-I compare `Get-FileHash .\ModelBridge.Setup.0.1.13.exe -Algorithm SHA256`
+I compare `Get-FileHash .\ModelBridge.Setup.0.1.14.exe -Algorithm SHA256`
 with the downloaded checksum before running the installer. Windows may warn
 about an unknown publisher because this development build is not code-signed.
-I use the same installer on the host and client machines, or run the portable
-`ModelBridgeHost.0.1.13.exe` on a host-only machine. If 0.1.3 or later is
-installed, I can use **Update to 0.1.13** in the app instead of reinstalling.
+I use the same installer on the host and client machines, run the portable
+`ModelBridgeHost.0.1.14.exe`, or extract the ~350 KB
+`ModelBridgeHost-bundle.0.1.14.zip` on a host-only machine with Node.js 22+
+and `devtunnel` installed. If 0.1.3 or later is
+installed, I can use **Update to 0.1.14** in the app instead of reinstalling.
 
 To build the unsigned Windows development installer locally, I run
 `bun run --cwd apps/modelbridge package:win`. Its output is
-`apps/modelbridge/release/ModelBridge.Setup.0.1.13.exe`. This is a test
+`apps/modelbridge/release/ModelBridge.Setup.0.1.14.exe`. This is a test
 candidate, not a verified production release; installation/upgrade/uninstall
 and the real two-machine acceptance test are still pending.
+
+## What's new in 0.1.14: Lightweight standalone host bundle & IT/EDR hygiene
+
+- **Standalone ~350 KB Node.js host bundle + background supervisor (`ModelBridgeHost-bundle.0.1.14.zip`).**
+  I added `bun run build:host:bundle` to build a self-contained drop-in folder
+  (`modelbridge-host.mjs`, `host-launcher.mjs`, `Start-ModelBridgeHost.cmd`, and
+  `README.txt`) that runs directly on signed Node.js 22+ (or Bun) with no
+  Electron, no unsigned EXE, no admin rights, and automatic crash-restart
+  supervision (`start`, `stop`, `restart`, `status`, `ui`, `autostart on|off`).
+- **Enterprise IT/EDR hygiene across both desktop and host.** Removed
+  `-WindowStyle Hidden -EncodedCommand` from the ModelBridge Host Windows tray
+  helper in favor of plain, readable PowerShell args with `windowsHide: true`,
+  kept Windows sleep/Modern Standby untouched (relying on wake reconnects), kept
+  credit limits strictly soft (warn-only), and added an architecture test guard
+  across all production code so EDR-triggering patterns cannot regress.
 
 ## What's new in 0.1.13: Context-size variants across all apps
 

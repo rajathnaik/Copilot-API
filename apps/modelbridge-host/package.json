@@ -1,11 +1,12 @@
 {
   "name": "@modelbridge/host",
-  "version": "0.1.13",
+  "version": "0.1.14",
   "private": true,
   "type": "module",
   "scripts": {
     "dev": "bun run src/main.ts",
     "build": "node scripts/build.mjs",
+    "build:bundle": "node scripts/build-bundle.mjs",
     "lint": "eslint --cache .",
     "typecheck": "tsc --noEmit",
     "test": "bun test ./tests"
