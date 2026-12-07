@@ -6,7 +6,11 @@ import {
   AppConfigurations,
   type ClaudeConfigurationIntegration,
 } from '../src/harnesses/app-configurations'
-import { claudeHelperCommand } from '../src/harnesses/claude-config'
+import {
+  claudeAuthOverrides,
+  claudeHelperCommand,
+  claudeProviderSwitches,
+} from '../src/harnesses/claude-config'
 import { hash } from '../src/harnesses/codex-config'
 import { CredentialStore } from '../src/credentials/vault'
 import type { AvailableModel } from '../src/contracts'
@@ -131,6 +135,181 @@ test('helper and model validation run before any settings write and restore does
   integration.verify = () => Promise.reject(new Error('Claude uninstalled'))
   await configs.apply(configs.restore('claude-code').id)
   expect(fs.existsSync(file)).toBe(false)
+})
+
+test('Claude Code writes 256k and full-context variants in modelPicker with [1m] only for >=1M models', async () => {
+  const { configs, integration, file } = fixture()
+  const largeModels: AvailableModel[] = [
+    {
+      id: 'source/claude-opus-5.5',
+      sourceId: 'source',
+      sourceLabel: 'GitHub Copilot',
+      name: 'Claude Opus 5.5',
+      protocol: 'messages',
+      protocols: ['messages'],
+      contextWindow: 1_000_000,
+      maxOutputTokens: 64_000,
+    },
+    {
+      id: 'source/claude-sonnet-5.5',
+      sourceId: 'source',
+      sourceLabel: 'GitHub Copilot',
+      name: 'Claude Sonnet 5.5',
+      protocol: 'messages',
+      protocols: ['messages'],
+      contextWindow: 1_000_000,
+      maxOutputTokens: 64_000,
+    },
+    {
+      id: 'source/claude-haiku-5.5',
+      sourceId: 'source',
+      sourceLabel: 'GitHub Copilot',
+      name: 'Claude Haiku 5.5',
+      protocol: 'messages',
+      protocols: ['messages'],
+      contextWindow: 1_000_000,
+      maxOutputTokens: 32_000,
+    },
+    {
+      id: 'source/mid-512',
+      sourceId: 'source',
+      sourceLabel: 'GitHub Copilot',
+      name: 'Mid 512',
+      protocol: 'messages',
+      protocols: ['messages'],
+      contextWindow: 512_000,
+      maxOutputTokens: 16_384,
+    },
+  ]
+  integration.models = () => largeModels
+
+  const preview = configs.preview('claude-code', {
+    modelId: 'source/claude-opus-5.5-1m',
+    models: largeModels,
+    origin,
+    key,
+  })
+  await configs.apply(preview.id, 'claude-code')
+
+  const written = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+    env: Record<string, string>
+    modelPicker: {
+      replaceBuiltInOptions: boolean
+      options: Array<{ model: string; label: string; description: string }>
+    }
+  }
+  expect(written.env.ANTHROPIC_MODEL).toBe('source/claude-opus-5.5-1m[1m]')
+  expect(written.env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe(
+    'source/claude-opus-5.5-1m[1m]',
+  )
+  expect(written.env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe(
+    'source/claude-sonnet-5.5',
+  )
+  expect(written.env.ANTHROPIC_DEFAULT_HAIKU_MODEL).toBe(
+    'source/claude-haiku-5.5',
+  )
+  expect(written.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('256000')
+  expect(written.env.CLAUDE_CODE_MAX_OUTPUT_TOKENS).toBe('32000')
+  expect(written.modelPicker.replaceBuiltInOptions).toBe(true)
+  expect(written.modelPicker.options.map((item) => item.model)).toEqual([
+    'source/claude-opus-5.5-1m[1m]',
+    'source/claude-opus-5.5',
+    'source/claude-sonnet-5.5',
+    'source/claude-sonnet-5.5-1m[1m]',
+    'source/claude-haiku-5.5',
+    'source/claude-haiku-5.5-1m[1m]',
+    'source/mid-512',
+    'source/mid-512-512k',
+  ])
+  expect(written.modelPicker.options[0]).toEqual({
+    model: 'source/claude-opus-5.5-1m[1m]',
+    label: 'Claude Opus 5.5 (1M) (GitHub Copilot)',
+    description: '1M context',
+  })
+  expect(written.modelPicker.options[1]).toEqual({
+    model: 'source/claude-opus-5.5',
+    label: 'Claude Opus 5.5 (256k) (GitHub Copilot)',
+    description: '256k context',
+  })
+  expect(written.modelPicker.options[7]).toEqual({
+    model: 'source/mid-512-512k',
+    label: 'Mid 512 (512k) (GitHub Copilot)',
+    description: '512k context',
+  })
+  expect(configs.status('claude-code', largeModels)).toMatchObject({
+    configured: true,
+    externalEdit: false,
+    missingModel: false,
+    catalogStale: false,
+    catalogAdded: 0,
+    catalogRemoved: 0,
+    model: 'source/claude-opus-5.5-1m',
+  })
+
+  // When every active alias route is 1M, CLAUDE_CODE_MAX_CONTEXT_TOKENS stays at 256k
+  // so compact options in /model still compact proactively at 256k.
+  const single = [largeModels[0]]
+  integration.models = () => single
+  await configs.apply(
+    configs.preview('claude-code', {
+      modelId: 'source/claude-opus-5.5-1m',
+      models: single,
+      origin,
+      key,
+    }).id,
+    'claude-code',
+  )
+  const singleWritten = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+    env: Record<string, string>
+  }
+  expect(singleWritten.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS).toBe('256000')
+})
+
+test('0.1.12 helper setup without modelPicker upgrades as catalogStale without false externalEdit', async () => {
+  const { vault, configs, preview, file } = fixture()
+  await configs.apply(preview().id)
+  const written = JSON.parse(fs.readFileSync(file, 'utf8')) as {
+    apiKeyHelper?: string
+    modelPicker?: unknown
+    env: Record<string, string>
+  }
+  delete written.modelPicker
+  fs.writeFileSync(file, JSON.stringify(written))
+  const vaultId = `app-configuration-claude-code-${hash(file)}`
+  const saved = JSON.parse(vault.get(vaultId)) as {
+    applied: { fingerprint: string }
+  }
+  const legacyHelperNames = [
+    'ANTHROPIC_BASE_URL',
+    'ANTHROPIC_AUTH_TOKEN',
+    'ANTHROPIC_API_KEY',
+    'ANTHROPIC_MODEL',
+    'ANTHROPIC_DEFAULT_OPUS_MODEL',
+    'ANTHROPIC_DEFAULT_SONNET_MODEL',
+    'ANTHROPIC_DEFAULT_HAIKU_MODEL',
+    'ANTHROPIC_DEFAULT_FABLE_MODEL',
+    'ANTHROPIC_CUSTOM_HEADERS',
+    'CLAUDE_CODE_MAX_CONTEXT_TOKENS',
+    'CLAUDE_CODE_MAX_OUTPUT_TOKENS',
+    ...claudeProviderSwitches,
+    ...claudeAuthOverrides,
+  ]
+  saved.applied.fingerprint = hash(
+    JSON.stringify([
+      written.apiKeyHelper ?? null,
+      ...legacyHelperNames.map((name) => written.env[name] ?? null),
+    ]),
+  )
+  await vault.set(vaultId, JSON.stringify(saved))
+
+  expect(configs.status('claude-code', models)).toMatchObject({
+    configured: true,
+    externalEdit: false,
+    catalogStale: true,
+    catalogAdded: models.length,
+    catalogRemoved: 0,
+  })
+  expect(configs.restore('claude-code').warnings).toEqual([])
 })
 
 test('paths are stale after executable/data moves or gateway changes and cannot change after preview', async () => {
