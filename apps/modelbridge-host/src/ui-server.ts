@@ -290,6 +290,16 @@ export async function startUiServer(
           sendJson(response, 200, { ok: true })
           return
         }
+        if (method === 'POST' && url.pathname === '/api/updates/check') {
+          const updates = await options.runtime.checkForUpdates()
+          sendJson(response, 200, { ok: true, updates })
+          return
+        }
+        if (method === 'POST' && url.pathname === '/api/updates/install') {
+          const updates = await options.runtime.installUpdate()
+          sendJson(response, 200, { ok: true, updates })
+          return
+        }
         if (method === 'POST' && url.pathname === '/api/open-url') {
           const body = openUrlSchema.parse(await readJsonBody(request))
           if (!isAllowedExternalUrl(body.url)) {

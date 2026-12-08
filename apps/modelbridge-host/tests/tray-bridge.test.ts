@@ -21,18 +21,28 @@ describe('tray-bridge', () => {
     expect(args[4]).not.toContain('"')
     expect(args[4]).toContain('$parentPid = 12345')
     expect(args[4]).toContain('PowerModeChanged')
+    expect(args[4]).toContain('OpenStandardInput')
+    expect(args[4]).not.toContain('[Console]::In.ReadLineAsync')
+    expect(args[4]).toContain('check-updates')
   })
 
   if (process.platform === 'win32') {
-    test('starts and disposes the Windows tray helper cleanly without errors', async () => {
+    test('starts, accepts state updates over stdin, and disposes cleanly without blocking', async () => {
       const errors: string[] = []
       const bridge = startTrayBridge({
         onEvent: () => undefined,
         onError: (msg) => errors.push(msg),
       })
       expect(bridge).not.toBeNull()
-      // Give PowerShell a brief moment to initialize before clean quit.
+      // Give PowerShell a brief moment to enter Application.Run, then send a state update and quit.
       await new Promise((resolve) => setTimeout(resolve, 600))
+      bridge?.update({
+        stateSummary: 'ready',
+        copilot: { modelCount: 12 },
+        tunnel: { running: false, url: null },
+        updates: { phase: 'available', latest: { version: '0.1.16' } },
+      } as Parameters<NonNullable<typeof bridge>['update']>[0])
+      await new Promise((resolve) => setTimeout(resolve, 250))
       await bridge?.dispose()
       expect(errors).toEqual([])
     })

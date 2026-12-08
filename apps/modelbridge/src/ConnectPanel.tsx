@@ -1,6 +1,11 @@
 import { useState } from 'react'
-import type { SourceInput } from '@modelbridge/runtime/contracts'
+import {
+  isSourceEnabled,
+  POOL_SOURCE_ID,
+  type SourceInput,
+} from '@modelbridge/runtime/contracts'
 import type { AppStatus } from './types'
+import { plural } from './format'
 import type { Run } from './shared'
 import { SourceCard, useCodexModel } from './SourceCard'
 
@@ -29,7 +34,20 @@ export function ConnectPanel({
   const [notice, setNotice] = useState('')
   const codexModel = useCodexModel(status)
   const connected = status.sources.filter((source) => source.kind !== 'copilot')
+  const enabledCount = connected.filter((source) =>
+    isSourceEnabled(source),
+  ).length
+  const poolModelsCount = status.models.filter(
+    (model) => model.sourceId === POOL_SOURCE_ID,
+  ).length
   const showForm = adding || !connected.length
+  const moveConnected = (index: number, delta: -1 | 1) => {
+    const target = index + delta
+    if (target < 0 || target >= connected.length) return
+    const next = connected.map((source) => source.id)
+    ;[next[index], next[target]] = [next[target], next[index]]
+    void run(() => window.modelbridge.reorderSources(next))
+  }
   return (
     <>
       {connected.length > 0 && (
@@ -49,17 +67,32 @@ export function ConnectPanel({
             )}
           </div>
           <p className="muted">
-            Check a connection, change its URL or access key, or remove hosts
-            you no longer use. Codex sees the models from every host listed
-            here.
+            Check the hosts you want active, or uncheck a host to pause it
+            without removing its key.
+            {connected.length >= 2 ?
+              ' Drag-free priority arrows (#1 → #2 → …) set which host handles pooled requests first.'
+            : ' Codex sees the models from every active host listed here.'}
           </p>
+          {connected.length >= 2 && (
+            <p className="notice" role="status">
+              <strong>Host Pool active</strong> ({enabledCount} of{' '}
+              {connected.length} hosts enabled
+              {poolModelsCount > 0 ?
+                `, ${plural(poolModelsCount, 'pooled model')}`
+              : ''}
+              ). Choose a <strong>Host Pool (Priority)</strong> model in Codex,
+              Claude Code, VS Code, or Apps to route through{' '}
+              <strong>#1 → #2 → …</strong> with automatic failover if a host is
+              offline or rate-limited.
+            </p>
+          )}
           {notice && (
             <p className="notice" role="status">
               {notice}
             </p>
           )}
           <div className="source-cards">
-            {connected.map((source) => (
+            {connected.map((source, index) => (
               <SourceCard
                 key={source.id}
                 source={source}
@@ -67,6 +100,20 @@ export function ConnectPanel({
                 codexModel={codexModel}
                 busy={busy}
                 run={run}
+                showEnableToggle
+                priority={connected.length >= 2 ? index + 1 : undefined}
+                canMoveUp={index > 0}
+                canMoveDown={index < connected.length - 1}
+                onMoveUp={
+                  connected.length >= 2 ?
+                    () => moveConnected(index, -1)
+                  : undefined
+                }
+                onMoveDown={
+                  connected.length >= 2 ?
+                    () => moveConnected(index, 1)
+                  : undefined
+                }
               />
             ))}
           </div>

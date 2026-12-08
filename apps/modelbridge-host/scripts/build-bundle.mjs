@@ -123,7 +123,7 @@ fs.writeFileSync(
     '    node host-launcher.mjs ui                  Reopen the compact status popup',
     '    node host-launcher.mjs stop                Gracefully stop host and supervisor',
     '    node host-launcher.mjs restart             Restart the background host',
-    '    node host-launcher.mjs autostart on|off    Toggle Start with Windows (HKCU Run)',
+    '    node host-launcher.mjs autostart on|off    Toggle Start with Windows (Startup folder)',
     '',
     'Notes:',
     '  - Credit limits are soft (warn-only) and never hard-block requests.',

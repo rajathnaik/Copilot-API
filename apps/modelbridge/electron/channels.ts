@@ -25,6 +25,8 @@ export const channels = [
   'modelbridge:add-source',
   'modelbridge:update-source',
   'modelbridge:remove-source',
+  'modelbridge:set-source-enabled',
+  'modelbridge:reorder-sources',
   'modelbridge:share-source',
   'modelbridge:web-search-model',
   'modelbridge:tunnel-login',

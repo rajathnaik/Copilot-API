@@ -105,6 +105,26 @@ const sharedModelIdsSchema = z
     'Shared model identities must be unique.',
   )
 
+export const POOL_SOURCE_ID = 'pool'
+export const POOL_SOURCE_LABEL = 'Host Pool (Priority)'
+
+const leadingUuidPrefix =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\//iu
+
+// Strips remote ModelBridge source UUID prefixes so the same underlying model
+// exposed by different hosts resolves to one canonical model ID in the pool.
+export function canonicalModelId(modelId: string): string {
+  let id = modelId
+  while (leadingUuidPrefix.test(id)) {
+    id = id.replace(leadingUuidPrefix, '')
+  }
+  return id
+}
+
+export function isSourceEnabled(source: Pick<Source, 'enabled'>): boolean {
+  return source.enabled !== false
+}
+
 export const sourceSchema = z
   .object({
     id: z.string().uuid(),
@@ -112,6 +132,7 @@ export const sourceSchema = z
     kind: z.enum(['api', 'remote', 'copilot']),
     baseUrl: z.string().url(),
     shared: z.boolean(),
+    enabled: z.boolean().optional(),
     sharedModelIds: sharedModelIdsSchema.optional(),
     webSearchModelId: z.string().trim().min(1).max(512).optional(),
     account: z.string().trim().min(1).max(100).optional(),
@@ -119,6 +140,25 @@ export const sourceSchema = z
   })
   .strict()
 export type Source = z.infer<typeof sourceSchema>
+
+export const sourceEnabledInputSchema = z
+  .object({
+    sourceId: z.string().uuid(),
+    enabled: z.boolean(),
+  })
+  .strict()
+
+export const sourceReorderInputSchema = z
+  .object({
+    orderedIds: z
+      .array(z.string().uuid())
+      .min(1)
+      .refine(
+        (ids) => new Set(ids).size === ids.length,
+        'Source order identities must be unique.',
+      ),
+  })
+  .strict()
 
 export const sourceInputSchema = z
   .object({
@@ -166,6 +206,8 @@ export interface AvailableModel extends ModelCapabilities {
   protocols: Protocol[]
   // Copilot premium-request multiplier, when the source reports one.
   premiumMultiplier?: number
+  // Enabled source IDs backing a pooled model, in priority order.
+  poolSourceIds?: string[]
 }
 
 // Prefers the model's native upstream protocol so multi-API clients like

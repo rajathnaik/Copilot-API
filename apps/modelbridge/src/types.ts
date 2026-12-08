@@ -127,6 +127,11 @@ export interface ModelBridgeAPI {
   addSource(input: SourceInput): Promise<Result<AppStatus>>
   updateSource(input: SourceUpdate): Promise<Result<AppStatus>>
   removeSource(sourceId: string): Promise<Result<AppStatus>>
+  setSourceEnabled(
+    sourceId: string,
+    enabled: boolean,
+  ): Promise<Result<AppStatus>>
+  reorderSources(sourceIds: string[]): Promise<Result<AppStatus>>
   shareSource(
     sourceId: string,
     shared: boolean,

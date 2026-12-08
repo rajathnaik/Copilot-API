@@ -1,3 +1,5 @@
+import { spawn } from 'node:child_process'
+import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { HostRuntime, hostVersion } from './host-runtime'
@@ -14,6 +16,7 @@ import {
   type TrayEventName,
 } from './tray-bridge'
 import { startUiServer } from './ui-server'
+import { resolveUpdatableBundleDir } from './updates'
 import { openStatusWindow } from './window-launcher'
 
 export { setEmbeddedTrayIcon }
@@ -85,9 +88,28 @@ export async function runCli(
   })
   if (alreadyRunning) return
 
+  const bundleDir = resolveUpdatableBundleDir()
+  const requestRestartAfterUpdate = () => {
+    if (!bundleDir) return
+    const launcherScript = path.join(bundleDir, 'host-launcher.mjs')
+    if (!fs.existsSync(launcherScript)) return
+    const restartArgs = [launcherScript, 'restart']
+    if (args.dataDir) restartArgs.push('--data-dir', args.dataDir)
+    if (args.noTray) restartArgs.push('--no-tray')
+    if (args.noUi) restartArgs.push('--no-ui')
+    const child = spawn(process.execPath, restartArgs, {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    })
+    child.unref()
+  }
+
   const runtime = new HostRuntime({
     dataDir,
     customDataDir: args.dataDir,
+    bundleDir,
+    onRequestRestart: requestRestartAfterUpdate,
   })
 
   let tray: TrayBridge | null = null
@@ -152,6 +174,24 @@ export async function runCli(
       void runtime.refreshModels().catch((error: unknown) => {
         runtime.log('tray refresh failed', String(error))
       })
+    } else if (event === 'check-updates') {
+      void runtime
+        .checkForUpdates()
+        .then((updates) => {
+          if (updates.phase === 'available' && updates.latest) {
+            tray?.notify(
+              `Update v${updates.latest.version} is available. Opening status window…`,
+            )
+            openUi()
+          } else if (updates.phase === 'current') {
+            tray?.notify(`ModelBridge Host v${updates.current} is up to date.`)
+          } else if (updates.error) {
+            tray?.notify(`Update check failed: ${updates.error}`)
+          }
+        })
+        .catch((error: unknown) => {
+          runtime.log('tray update check failed', String(error))
+        })
     } else if (event === 'power-resume') {
       runtime.notifySystemResume()
     } else if (event === 'quit') {

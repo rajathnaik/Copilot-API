@@ -681,7 +681,7 @@ async function handleAutostart(
   const updated = await manager.setEnabled(action === 'on')
   console.log(
     updated.enabled ?
-      `Autostart ENABLED (HKCU Run, no admin required): ${updated.command ?? ''}`
+      `Autostart ENABLED (Startup folder shortcut, no admin required): ${updated.command ?? ''}`
     : 'Autostart DISABLED.',
   )
   return 0
@@ -701,7 +701,7 @@ function printHelp(): void {
       '  restart               Restart the background host',
       '  status                Show live host, tunnel, soft-credit, and autostart status',
       '  ui                    Open/focus the compact status popup window',
-      '  autostart on|off|status  Toggle Start with Windows (HKCU Run, no admin)',
+      '  autostart on|off|status  Toggle Start with Windows (Startup folder, no admin)',
       '  help                  Show this help text',
       '',
       'Options:',
