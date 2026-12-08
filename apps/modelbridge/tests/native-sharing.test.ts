@@ -182,7 +182,9 @@ test.skipIf(
           body:JSON.stringify({model:sharedSource.id + '/private-model',input:'Must not forward'})})
         if (denied.status !== 404) throw new Error('Guessed hidden model ID bypassed the policy')
         const localCatalog = await (await fetch(status.localUrl + '/models',{headers:{Authorization:'Bearer '+localKey}})).json()
-        if (localCatalog.data.length !== 4) throw new Error('Remote model restrictions incorrectly limited local access')
+        const localDirect = localCatalog.data.filter(model => !model.id.startsWith('pool/'))
+        const localPooled = localCatalog.data.filter(model => model.id.startsWith('pool/'))
+        if (localDirect.length !== 4 || localPooled.length !== 2) throw new Error('Remote model restrictions incorrectly limited local access')
         const response = await fetch(base + '/responses',{method:'POST',headers,
           body:JSON.stringify({model:catalog.data[0].id,input:'Synthetic inference'})})
         if (response.status !== 200 || !(await response.text()).includes('SYNTHETIC_SHARING_OK'))
