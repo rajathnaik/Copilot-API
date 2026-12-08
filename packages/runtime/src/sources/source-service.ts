@@ -7,7 +7,13 @@ import {
   fullContextVariantId,
 } from '../harnesses/context-variants'
 import {
+  POOL_SOURCE_ID,
+  POOL_SOURCE_LABEL,
+  canonicalModelId,
+  isSourceEnabled,
+  sourceEnabledInputSchema,
   sourceInputSchema,
+  sourceReorderInputSchema,
   sourceSchema,
   sourceUpdateSchema,
   protocolSchema,
@@ -18,6 +24,8 @@ import {
   webSearchCandidates,
   type AvailableModel,
   type Credentials,
+  type Model,
+  type Protocol,
   type Source,
   type SourceInput,
   type SourceUpdate,
@@ -199,7 +207,42 @@ export class SourceService {
     this.sources = next
   }
 
+  setEnabled(id: string, enabled: boolean): void {
+    const parsed = sourceEnabledInputSchema.parse({ sourceId: id, enabled })
+    const existing = this.sources.find(
+      (source) => source.id === parsed.sourceId,
+    )
+    if (!existing) throw new Error('The selected source does not exist.')
+    const next = this.sources.map((source) =>
+      source.id === parsed.sourceId ?
+        { ...source, enabled: parsed.enabled }
+      : source,
+    )
+    this.persist(next)
+    this.sources = next
+  }
+
+  // Reorders sources according to `orderedIds`. When `orderedIds` is a subset
+  // (e.g. only remote/API hosts from the Hosts tab), those sources are placed
+  // into the slots they previously occupied without disturbing other kinds.
+  reorder(orderedIds: string[]): void {
+    const { orderedIds: ids } = sourceReorderInputSchema.parse({ orderedIds })
+    const byId = new Map(this.sources.map((source) => [source.id, source]))
+    for (const id of ids) {
+      if (!byId.has(id))
+        throw new Error('Cannot reorder: one or more sources do not exist.')
+    }
+    const idSet = new Set(ids)
+    let cursor = 0
+    const next = this.sources.map((source) =>
+      idSet.has(source.id) ? byId.get(ids[cursor++])! : source,
+    )
+    this.persist(next)
+    this.sources = next
+  }
+
   private availableModels(source: Source, sharedOnly: boolean) {
+    if (!isSourceEnabled(source)) return []
     if (!sharedOnly) return source.models
     if (!source.shared) return []
     return source.models.filter(
@@ -209,8 +252,73 @@ export class SourceService {
     )
   }
 
+  private pooledModels(): AvailableModel[] {
+    if (this.sources.length < 2) return []
+    const configuredCounts = new Map<string, number>()
+    for (const source of this.sources) {
+      const seen = new Set<string>()
+      for (const model of source.models) {
+        const canonical = canonicalModelId(model.id)
+        if (!seen.has(canonical)) {
+          seen.add(canonical)
+          configuredCounts.set(
+            canonical,
+            (configuredCounts.get(canonical) ?? 0) + 1,
+          )
+        }
+      }
+    }
+    const groups = new Map<
+      string,
+      {
+        primary: { source: Source; model: Model }
+        protocols: Set<Protocol>
+        sourceIds: string[]
+      }
+    >()
+    for (const source of this.sources) {
+      if (!isSourceEnabled(source)) continue
+      for (const model of source.models) {
+        const canonical = canonicalModelId(model.id)
+        if ((configuredCounts.get(canonical) ?? 0) < 2) continue
+        const served = servedProtocols(source, model)
+        const existing = groups.get(canonical)
+        if (!existing) {
+          groups.set(canonical, {
+            primary: { source, model },
+            protocols: new Set(served),
+            sourceIds: [source.id],
+          })
+        } else {
+          for (const proto of served) existing.protocols.add(proto)
+          if (!existing.sourceIds.includes(source.id)) {
+            existing.sourceIds.push(source.id)
+          }
+        }
+      }
+    }
+    const result: AvailableModel[] = []
+    for (const [canonical, group] of groups) {
+      const { model } = group.primary
+      result.push({
+        id: `${POOL_SOURCE_ID}/${canonical}`,
+        name: model.name,
+        sourceId: POOL_SOURCE_ID,
+        sourceLabel: POOL_SOURCE_LABEL,
+        protocol: model.protocol,
+        protocols: [...group.protocols],
+        ...modelCapabilities(model),
+        ...(model.premiumMultiplier !== undefined && {
+          premiumMultiplier: model.premiumMultiplier,
+        }),
+        poolSourceIds: group.sourceIds,
+      })
+    }
+    return result
+  }
+
   models(sharedOnly = false): AvailableModel[] {
-    return this.sources.flatMap((source) =>
+    const direct = this.sources.flatMap((source) =>
       this.availableModels(source, sharedOnly).map((model) => ({
         id: `${source.id}/${model.id}`,
         name: model.name,
@@ -224,13 +332,27 @@ export class SourceService {
         }),
       })),
     )
+    if (!sharedOnly && this.sources.length >= 2) {
+      return [...this.pooledModels(), ...direct]
+    }
+    return direct
   }
 
   resolve(id: string, sharedOnly = false) {
+    return this.resolveRoutes(id, sharedOnly)[0] ?? null
+  }
+
+  resolveRoutes(
+    id: string,
+    sharedOnly = false,
+  ): Array<{ source: Source; model: Model }> {
+    if (!sharedOnly && id.startsWith(`${POOL_SOURCE_ID}/`)) {
+      return this.resolvePoolRoutes(id.slice(POOL_SOURCE_ID.length + 1))
+    }
     const exact = this.findExact(id, sharedOnly)
-    if (exact) return exact
+    if (exact) return [exact]
     const variant = this.findVariant(id, sharedOnly)
-    if (variant) return variant
+    if (variant) return [variant]
     // Claude Code appends [1m] for 1M-context custom routes; accept it even if
     // a client forwards the suffix directly, but only for models advertising >=1M.
     if (id.endsWith(CLAUDE_1M_CONTEXT_SUFFIX)) {
@@ -242,9 +364,43 @@ export class SourceService {
         match
         && (match.model.contextWindow ?? 0) >= CLAUDE_1M_CONTEXT_THRESHOLD
       )
-        return match
+        return [match]
     }
-    return null
+    return []
+  }
+
+  private resolvePoolRoutes(
+    targetId: string,
+  ): Array<{ source: Source; model: Model }> {
+    const routes: Array<{ source: Source; model: Model }> = []
+    const claude1m = targetId.endsWith(CLAUDE_1M_CONTEXT_SUFFIX)
+    const stripped =
+      claude1m ? targetId.slice(0, -CLAUDE_1M_CONTEXT_SUFFIX.length) : targetId
+    for (const source of this.sources) {
+      if (!isSourceEnabled(source)) continue
+      const match =
+        source.models.find(
+          (candidate) => canonicalModelId(candidate.id) === targetId,
+        )
+        ?? source.models.find(
+          (candidate) =>
+            fullContextVariantId(canonicalModelId(candidate.id), candidate)
+            === targetId,
+        )
+        ?? (claude1m ?
+          source.models.find(
+            (candidate) =>
+              (candidate.contextWindow ?? 0) >= CLAUDE_1M_CONTEXT_THRESHOLD
+              && (canonicalModelId(candidate.id) === stripped
+                || fullContextVariantId(
+                  canonicalModelId(candidate.id),
+                  candidate,
+                ) === stripped),
+          )
+        : undefined)
+      if (match) routes.push({ source, model: match })
+    }
+    return routes
   }
 
   private findExact(id: string, sharedOnly: boolean) {

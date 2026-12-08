@@ -26,7 +26,9 @@ import {
 } from '@modelbridge/runtime'
 import {
   sharingInputSchema,
+  sourceEnabledInputSchema,
   sourceInputSchema,
+  sourceReorderInputSchema,
   sourceUpdateSchema,
   copilotInputSchema,
   roleSchema,
@@ -788,6 +790,16 @@ async function initialize(): Promise<void> {
     const id = z.string().uuid().parse(input)
     await sources.remove(id)
     sourceHealth.delete(id)
+    return snapshot()
+  })
+  handle('modelbridge:set-source-enabled', (input) => {
+    const value = sourceEnabledInputSchema.parse(input)
+    sources.setEnabled(value.sourceId, value.enabled)
+    return snapshot()
+  })
+  handle('modelbridge:reorder-sources', (input) => {
+    const value = sourceReorderInputSchema.parse(input)
+    sources.reorder(value.orderedIds)
     return snapshot()
   })
   handle('modelbridge:share-source', (input) => {

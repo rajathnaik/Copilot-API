@@ -1,4 +1,4 @@
-import type { AvailableModel } from '../contracts'
+import { POOL_SOURCE_ID, type AvailableModel } from '../contracts'
 import { codexInstructionsTemplate } from './codex-instructions'
 import {
   COMPACT_CONTEXT_WINDOW,
@@ -59,7 +59,10 @@ function codexModel(
   return {
     slug: model.id,
     display_name: `${model.name} / ${model.sourceLabel}`,
-    description: `ModelBridge source: ${model.sourceLabel}. No fallback provider.`,
+    description:
+      model.sourceId === POOL_SOURCE_ID ?
+        'ModelBridge host pool (priority order with automatic failover).'
+      : `ModelBridge source: ${model.sourceLabel}. No fallback provider.`,
     model_messages: {
       instructions_template: instructions,
       instructions_variables: null,

@@ -7,10 +7,13 @@ import { HTTPException } from 'hono/http-exception'
 import { z } from 'zod'
 import { ResponsesMessagesTranslationError } from '../providers/copilot-compatibility/messages-translation'
 import {
+  POOL_SOURCE_ID,
   directProtocols,
   protocolSchema,
   modelCapabilities,
+  type Model,
   type Protocol,
+  type Source,
 } from '../contracts'
 import {
   AdapterError,
@@ -158,6 +161,35 @@ const endpoints: Record<Protocol, string> = {
   'chat-completions': 'chat/completions',
 }
 
+// HTTP statuses that indicate a host is rate-limited, out of credits, expired,
+// or unreachable and should trigger failover to the next host in the pool.
+function isPoolFailoverStatus(status: number): boolean {
+  return (
+    status === 401
+    || status === 402
+    || status === 403
+    || status === 404
+    || status === 408
+    || status === 429
+    || status >= 500
+  )
+}
+
+type RouteMode = 'model' | 'native' | 'direct' | 'hub'
+
+function resolveRouteMode(
+  source: Source,
+  model: Model,
+  protocol: Protocol,
+): RouteMode | undefined {
+  const direct = directProtocols(source, model)
+  if (protocol === model.protocol) return 'model'
+  if (direct.includes(protocol))
+    return source.kind === 'copilot' ? 'native' : 'direct'
+  if (direct.includes('responses')) return 'hub'
+  return undefined
+}
+
 export function createGateway(
   sources: SourceService,
   key: string | (() => string),
@@ -262,29 +294,30 @@ export function createGateway(
       if (!body || typeof body.model !== 'string')
         return fail(protocol, 400, 'A source-qualified model is required.')
       const requestedModel = body.model
-      const route = sources.resolve(requestedModel, sharedOnly)
-      if (!route)
+      const isPooled =
+        !sharedOnly && requestedModel.startsWith(`${POOL_SOURCE_ID}/`)
+      const routes = sources.resolveRoutes(requestedModel, sharedOnly)
+      if (!routes.length)
         return fail(protocol, 404, 'Model is not available on this gateway.')
-      const { source, model } = route
-      const direct = directProtocols(source, model)
-      // `model`: the model's own protocol. `native`: Copilot serves the
-      // protocol directly. `direct`: the source accepts it as is. `hub`: the
-      // request is translated to Responses and the answer translated back.
-      const mode =
-        protocol === model.protocol ? 'model'
-        : direct.includes(protocol) ?
-          source.kind === 'copilot' ?
-            'native'
-          : 'direct'
-        : direct.includes('responses') ? 'hub'
-        : undefined
-      if (!mode)
+      const attempts = routes
+        .map((route) => ({
+          ...route,
+          mode: resolveRouteMode(route.source, route.model, protocol),
+        }))
+        .filter(
+          (
+            attempt,
+          ): attempt is { source: Source; model: Model; mode: RouteMode } =>
+            attempt.mode !== undefined,
+        )
+      if (!attempts.length) {
+        const direct = directProtocols(routes[0].source, routes[0].model)
         return fail(
           protocol,
           422,
           `This model does not accept /v1/${endpoints[protocol]} requests. Use ${direct.map((item) => `/v1/${endpoints[item]}`).join(' or ')}.`,
         )
-      const sourceKey = sources.credentials.get(source.id)
+      }
       const conversation = context.req.header('session_id')
       if (conversation && conversation.length > 256)
         return fail(
@@ -299,186 +332,214 @@ export function createGateway(
         context.req.header('user-agent'),
         context.req.header('originator'),
       )
-      const report =
-        usage
-        && ((entry: UpstreamUsage) =>
-          usage.record({
-            ...entry,
-            sourceId: source.id,
-            source: source.label,
-            kind: source.kind,
-            access: sharedOnly ? 'remote' : 'local',
-            ...(client && { client }),
-            app,
-          }))
-      const upstreamProtocol: Protocol = mode === 'hub' ? 'responses' : protocol
-      const messageHeaders =
-        protocol === 'messages' && upstreamProtocol === 'messages' ?
-          {
-            beta: context.req.header('anthropic-beta'),
-            version: context.req.header('anthropic-version'),
-          }
-        : undefined
-      let response: Response
-      try {
-        const payload = {
-          ...(mode === 'hub' ?
-            protocol === 'messages' ?
-              messagesToResponsesRequest(body, model)
-            : chatToResponsesRequest(body, model)
-          : protocol === 'responses' ? withoutReplayedReasoningIds(body)
-          : body),
-          model: model.id,
-        }
-        if (source.kind === 'copilot')
-          // Copilot applies the deadline per upstream request because one
-          // proxied web-search turn can span several requests.
-          response =
-            mode !== 'hub' && protocol !== 'responses' ?
-              await sources.copilot.forwardNative(
-                source,
-                protocol,
-                payload,
-                context.req.raw.signal,
-                conversation,
-                report,
-                messageHeaders,
-              )
-            : await sources.copilot.forward(
-                source,
-                model.upstreamProtocol ?? upstreamProtocol,
-                payload,
-                context.req.raw.signal,
-                conversation,
-                report,
-              )
-        else {
-          const headersForSource = sourceHeaders(
-            source,
-            upstreamProtocol,
-            sourceKey,
-          )
-          applyAnthropicHeaders(headersForSource, messageHeaders)
-          if (conversation) headersForSource.set('session_id', conversation)
-          if (source.kind === 'remote') {
-            const name = options.clientName?.()
-            if (name) headersForSource.set(clientHeader, cleanClientName(name))
-            headersForSource.set(appHeader, app)
-          }
-          response = await meteredFetch(
-            withStreamTimeouts(sources.fetcher, remoteSourceTimeouts),
-            `${source.baseUrl}/${endpoints[upstreamProtocol]}`,
+
+      for (let index = 0; index < attempts.length; index++) {
+        const { source, model, mode } = attempts[index]
+        const hasFallback = isPooled && index + 1 < attempts.length
+        const sourceKey = sources.credentials.get(source.id)
+        const report =
+          usage
+          && ((entry: UpstreamUsage) =>
+            usage.record({
+              ...entry,
+              sourceId: source.id,
+              source: source.label,
+              kind: source.kind,
+              access: sharedOnly ? 'remote' : 'local',
+              ...(client && { client }),
+              app,
+            }))
+        const upstreamProtocol: Protocol =
+          mode === 'hub' ? 'responses' : protocol
+        const messageHeaders =
+          protocol === 'messages' && upstreamProtocol === 'messages' ?
             {
-              method: 'POST',
-              headers: headersForSource,
-              body: JSON.stringify(payload),
-              redirect: 'error',
-              signal: context.req.raw.signal,
-            },
-            report,
-            {
-              model: model.id,
-              purpose: 'request',
-              client: context.req.raw.signal,
-            },
+              beta: context.req.header('anthropic-beta'),
+              version: context.req.header('anthropic-version'),
+            }
+          : undefined
+        let response: Response
+        try {
+          const payload = {
+            ...(mode === 'hub' ?
+              protocol === 'messages' ?
+                messagesToResponsesRequest(body, model)
+              : chatToResponsesRequest(body, model)
+            : protocol === 'responses' ? withoutReplayedReasoningIds(body)
+            : body),
+            model: model.id,
+          }
+          if (source.kind === 'copilot')
+            // Copilot applies the deadline per upstream request because one
+            // proxied web-search turn can span several requests.
+            response =
+              mode !== 'hub' && protocol !== 'responses' ?
+                await sources.copilot.forwardNative(
+                  source,
+                  protocol,
+                  payload,
+                  context.req.raw.signal,
+                  conversation,
+                  report,
+                  messageHeaders,
+                )
+              : await sources.copilot.forward(
+                  source,
+                  model.upstreamProtocol ?? upstreamProtocol,
+                  payload,
+                  context.req.raw.signal,
+                  conversation,
+                  report,
+                )
+          else {
+            const headersForSource = sourceHeaders(
+              source,
+              upstreamProtocol,
+              sourceKey,
+            )
+            applyAnthropicHeaders(headersForSource, messageHeaders)
+            if (conversation) headersForSource.set('session_id', conversation)
+            if (source.kind === 'remote') {
+              const name = options.clientName?.()
+              if (name)
+                headersForSource.set(clientHeader, cleanClientName(name))
+              headersForSource.set(appHeader, app)
+            }
+            response = await meteredFetch(
+              withStreamTimeouts(sources.fetcher, remoteSourceTimeouts),
+              `${source.baseUrl}/${endpoints[upstreamProtocol]}`,
+              {
+                method: 'POST',
+                headers: headersForSource,
+                body: JSON.stringify(payload),
+                redirect: 'error',
+                signal: context.req.raw.signal,
+              },
+              report,
+              {
+                model: model.id,
+                purpose: 'request',
+                client: context.req.raw.signal,
+              },
+            )
+          }
+        } catch (error) {
+          if (
+            error instanceof AdapterError
+            || error instanceof ResponsesMessagesTranslationError
           )
-        }
-      } catch (error) {
-        if (
-          error instanceof AdapterError
-          || error instanceof ResponsesMessagesTranslationError
-        )
-          return fail(protocol, error.status, error.message)
-        if (error instanceof z.ZodError)
+            return fail(protocol, error.status, error.message)
+          if (error instanceof z.ZodError)
+            return fail(
+              protocol,
+              400,
+              'The Copilot request has invalid fields. Check its input, tools and output limits.',
+            )
+          if (hasFallback && !context.req.raw.signal.aborted) {
+            console.warn(
+              `[ModelBridge] Pool failover from ${source.label} (${classifyNetworkFailure(error).reason}) to next host.`,
+            )
+            continue
+          }
+          console.error(
+            `[ModelBridge] Source request failed (${error instanceof Error ? error.name : 'Unknown failure'}).`,
+          )
           return fail(
             protocol,
-            400,
-            'The Copilot request has invalid fields. Check its input, tools and output limits.',
+            502,
+            isPooled ?
+              `All ${attempts.length} enabled hosts in the pool failed. Last error from ${source.label}: ${classifyNetworkFailure(error).reason}.`
+            : `The selected source could not be reached: ${classifyNetworkFailure(error).reason}. No fallback source was used.`,
           )
-        console.error(
-          `[ModelBridge] Source request failed (${error instanceof Error ? error.name : 'Unknown failure'}).`,
-        )
-        return fail(
-          protocol,
-          502,
-          `The selected source could not be reached: ${classifyNetworkFailure(error).reason}. No fallback source was used.`,
-        )
-      }
-      const headers = new Headers()
-      for (const name of ['content-type', 'retry-after', 'x-request-id']) {
-        const value = response.headers.get(name)
-        if (value) headers.set(name, value)
-      }
-      if (!response.ok) {
-        const text = (await readBoundedText(response, 64 * 1024))
-          .split(sourceKey)
-          .join('[redacted]')
-        return mode === 'hub' ?
-            fail(
-              protocol,
-              response.status,
-              errorMessage(text, response.status),
-              headers,
+        }
+        const headers = new Headers()
+        for (const name of ['content-type', 'retry-after', 'x-request-id']) {
+          const value = response.headers.get(name)
+          if (value) headers.set(name, value)
+        }
+        if (!response.ok) {
+          const text = (await readBoundedText(response, 64 * 1024))
+            .split(sourceKey)
+            .join('[redacted]')
+          if (
+            hasFallback
+            && isPoolFailoverStatus(response.status)
+            && !context.req.raw.signal.aborted
+          ) {
+            console.warn(
+              `[ModelBridge] Pool failover from ${source.label} (HTTP ${response.status}) to next host.`,
             )
-          : new Response(text, { status: response.status, headers })
-      }
-      const keepaliveMs = options.sseKeepaliveMs ?? defaultSseKeepaliveMs
-      const streaming =
-        !!response.body
-        && (response.headers.get('content-type') ?? '').includes(
-          'text/event-stream',
-        )
-      const output =
-        streaming && response.body && upstreamProtocol === 'responses' ?
-          stabilizeResponseItemIds(response.body)
-        : response.body
-      if (mode !== 'hub') {
+            continue
+          }
+          return mode === 'hub' ?
+              fail(
+                protocol,
+                response.status,
+                errorMessage(text, response.status),
+                headers,
+              )
+            : new Response(text, { status: response.status, headers })
+        }
+        if (isPooled) headers.set('x-modelbridge-source', source.label)
+        const keepaliveMs = options.sseKeepaliveMs ?? defaultSseKeepaliveMs
+        const streaming =
+          !!response.body
+          && (response.headers.get('content-type') ?? '').includes(
+            'text/event-stream',
+          )
+        const output =
+          streaming && response.body && upstreamProtocol === 'responses' ?
+            stabilizeResponseItemIds(response.body)
+          : response.body
+        if (mode !== 'hub') {
+          if (streaming && output) {
+            headers.set('cache-control', 'no-cache')
+            headers.set('x-accel-buffering', 'no')
+            return new Response(withSseKeepalive(output, keepaliveMs), {
+              status: response.status,
+              headers,
+            })
+          }
+          return new Response(output, { status: response.status, headers })
+        }
         if (streaming && output) {
+          headers.set('content-type', 'text/event-stream')
           headers.set('cache-control', 'no-cache')
           headers.set('x-accel-buffering', 'no')
-          return new Response(withSseKeepalive(output, keepaliveMs), {
-            status: response.status,
-            headers,
-          })
+          const frames =
+            protocol === 'messages' ?
+              responsesStreamToMessages(output, requestedModel)
+            : responsesStreamToChat(
+                output,
+                requestedModel,
+                record(body.stream_options)?.include_usage === true,
+              )
+          return new Response(
+            withSseKeepalive(sseResponseBody(frames), keepaliveMs),
+            { status: 200, headers },
+          )
         }
-        return new Response(output, { status: response.status, headers })
-      }
-      if (streaming && output) {
-        headers.set('content-type', 'text/event-stream')
-        headers.set('cache-control', 'no-cache')
-        headers.set('x-accel-buffering', 'no')
-        const frames =
-          protocol === 'messages' ?
-            responsesStreamToMessages(output, requestedModel)
-          : responsesStreamToChat(
-              output,
-              requestedModel,
-              record(body.stream_options)?.include_usage === true,
-            )
+        let result: Record<string, unknown> | undefined
+        try {
+          result = record(
+            JSON.parse(await readBoundedText(response, 16 * 1024 * 1024)),
+          )
+        } catch {
+          result = undefined
+        }
+        if (!result)
+          return fail(protocol, 502, 'The source returned an invalid response.')
+        headers.set('content-type', 'application/json')
         return new Response(
-          withSseKeepalive(sseResponseBody(frames), keepaliveMs),
+          JSON.stringify(
+            protocol === 'messages' ?
+              responsesToMessagesResponse(result, requestedModel)
+            : responsesToChatResponse(result, requestedModel),
+          ),
           { status: 200, headers },
         )
       }
-      let result: Record<string, unknown> | undefined
-      try {
-        result = record(
-          JSON.parse(await readBoundedText(response, 16 * 1024 * 1024)),
-        )
-      } catch {
-        result = undefined
-      }
-      if (!result)
-        return fail(protocol, 502, 'The source returned an invalid response.')
-      headers.set('content-type', 'application/json')
-      return new Response(
-        JSON.stringify(
-          protocol === 'messages' ?
-            responsesToMessagesResponse(result, requestedModel)
-          : responsesToChatResponse(result, requestedModel),
-        ),
-        { status: 200, headers },
-      )
+      return fail(protocol, 502, 'No enabled host in the pool succeeded.')
     })
   }
   app.onError((error, context) => {

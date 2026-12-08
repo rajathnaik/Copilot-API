@@ -1,7 +1,7 @@
 import os from 'node:os'
 import path from 'node:path'
 
-export const hostVersion = '0.1.15'
+export const hostVersion = '0.1.16'
 
 export function defaultDataDir(env: NodeJS.ProcessEnv = process.env): string {
   if (env.MODELBRIDGE_HOST_DATA_DIR?.trim())

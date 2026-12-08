@@ -32,6 +32,14 @@ import {
   type StartupStatus,
 } from './startup'
 import { HostStateStore } from './state'
+import {
+  applyBundleZip,
+  downloadAndVerifyBundleZip,
+  findHostUpdate,
+  resolveUpdatableBundleDir,
+  type HostUpdateState,
+  type UpdateFetch,
+} from './updates'
 
 export { hostVersion }
 
@@ -98,15 +106,19 @@ export interface HostSnapshot {
     limits: PremiumLimits
     lastError: string | null
   }
+  updates: HostUpdateState
 }
 
 export interface HostRuntimeOptions {
   dataDir: string
   customDataDir?: string
   fetcher?: ConstructorParameters<typeof SourceService>[3]
+  updateFetcher?: UpdateFetch
   tunnel?: TunnelProcess
   startup?: StartupManager
   networkPollMs?: number
+  bundleDir?: string | null
+  onRequestRestart?: () => void
 }
 
 function maskKey(key: string): string {
@@ -169,6 +181,9 @@ export class HostRuntime {
   private readonly watchdog: TunnelWatchdog
   private readonly listeners = new Set<() => void>()
   private readonly networkPollMs: number
+  private readonly updateFetcher: UpdateFetch
+  private readonly bundleDir: string | null
+  private readonly onRequestRestart?: () => void
 
   private usage: UsageLedger | null = null
   private gatewayServer: ReturnType<typeof serve> | null = null
@@ -191,6 +206,7 @@ export class HostRuntime {
     command: null,
     reason: null,
   }
+  private updateState: HostUpdateState
   private networkTimer: ReturnType<typeof setInterval> | null = null
   private lastNetwork = ''
   private disposed = false
@@ -216,6 +232,23 @@ export class HostRuntime {
         customDataDir: options.customDataDir,
       })
     this.networkPollMs = options.networkPollMs ?? 15_000
+    this.updateFetcher =
+      options.updateFetcher ?? ((url, init) => fetch(url, init))
+    this.bundleDir =
+      options.bundleDir !== undefined ?
+        options.bundleDir
+      : resolveUpdatableBundleDir()
+    this.onRequestRestart = options.onRequestRestart
+    this.updateState = {
+      phase: 'idle',
+      current: hostVersion,
+      latest: null,
+      progress: null,
+      error: null,
+      checkedAt: null,
+      canAutoUpdate: this.bundleDir !== null,
+      bundleDir: this.bundleDir,
+    }
 
     this.watchdog = new TunnelWatchdog({
       settings: () =>
@@ -681,6 +714,109 @@ export class HostRuntime {
     this.emit()
   }
 
+  async checkForUpdates(): Promise<HostUpdateState> {
+    if (
+      this.updateState.phase === 'checking'
+      || this.updateState.phase === 'downloading'
+      || this.updateState.phase === 'installing'
+    ) {
+      return this.updateState
+    }
+    this.updateState = {
+      ...this.updateState,
+      phase: 'checking',
+      progress: null,
+      error: null,
+    }
+    this.emit()
+    try {
+      const latest = await findHostUpdate(this.updateFetcher, hostVersion)
+      this.updateState = {
+        ...this.updateState,
+        phase: latest ? 'available' : 'current',
+        latest,
+        progress: null,
+        error: null,
+        checkedAt: new Date().toISOString(),
+      }
+      this.log(
+        'update check completed',
+        latest ? `available ${latest.version}` : `up to date (${hostVersion})`,
+      )
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Update check failed.'
+      this.updateState = {
+        ...this.updateState,
+        phase: 'error',
+        progress: null,
+        error: message,
+        checkedAt: new Date().toISOString(),
+      }
+      this.log('update check failed', message)
+    }
+    this.emit()
+    return this.updateState
+  }
+
+  async installUpdate(): Promise<HostUpdateState> {
+    const latest = this.updateState.latest
+    if (!latest || this.updateState.phase !== 'available') {
+      throw new Error('Check for updates before installing.')
+    }
+    if (!this.bundleDir) {
+      throw new Error(
+        'Automatic bundle updates are only available when running the standalone bundle. Open the release page to download the update.',
+      )
+    }
+    this.updateState = {
+      ...this.updateState,
+      phase: 'downloading',
+      progress: 0,
+      error: null,
+    }
+    this.emit()
+    try {
+      let lastReported = 0
+      const zip = await downloadAndVerifyBundleZip(
+        this.updateFetcher,
+        latest,
+        (fraction) => {
+          if (fraction - lastReported >= 0.05 || fraction >= 1) {
+            lastReported = fraction
+            this.updateState = { ...this.updateState, progress: fraction }
+            this.emit()
+          }
+        },
+      )
+      this.updateState = {
+        ...this.updateState,
+        phase: 'installing',
+        progress: 1,
+      }
+      this.emit()
+      const written = applyBundleZip(zip, this.bundleDir)
+      this.log(
+        'host bundle updated',
+        `v${latest.version} (${written.join(', ')})`,
+      )
+      setTimeout(() => this.onRequestRestart?.(), 150)
+      return this.updateState
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : 'Update install failed.'
+      this.updateState = {
+        ...this.updateState,
+        phase: 'error',
+        progress: null,
+        error: message,
+      }
+      this.log('host bundle update failed', message)
+      this.emit()
+      throw error
+    }
+  }
+
   snapshot(): HostSnapshot {
     const saved = this.state.get()
     const copilot = this.copilotSource()
@@ -785,6 +921,7 @@ export class HostRuntime {
         limits: saved.premiumLimits,
         lastError: this.usage?.lastError ?? null,
       },
+      updates: this.updateState,
     }
   }
 

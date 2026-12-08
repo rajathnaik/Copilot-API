@@ -17,6 +17,15 @@ const api: ModelBridgeAPI = {
     ipcRenderer.invoke('modelbridge:update-source', input),
   removeSource: (sourceId) =>
     ipcRenderer.invoke('modelbridge:remove-source', sourceId),
+  setSourceEnabled: (sourceId, enabled) =>
+    ipcRenderer.invoke('modelbridge:set-source-enabled', {
+      sourceId,
+      enabled,
+    }),
+  reorderSources: (sourceIds) =>
+    ipcRenderer.invoke('modelbridge:reorder-sources', {
+      orderedIds: sourceIds,
+    }),
   shareSource: (sourceId, shared, sharedModelIds) =>
     ipcRenderer.invoke('modelbridge:share-source', {
       sourceId,

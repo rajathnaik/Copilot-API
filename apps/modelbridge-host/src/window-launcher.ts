@@ -1,4 +1,4 @@
-import { execFile } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -71,7 +71,7 @@ export function openStatusWindow(url: string): void {
   if (edge) {
     const profile = uiProfileDir()
     fs.mkdirSync(profile, { recursive: true })
-    execFile(
+    const child = spawn(
       edge,
       [
         `--app=${url}`,
@@ -80,9 +80,9 @@ export function openStatusWindow(url: string): void {
         '--no-first-run',
         '--no-default-browser-check',
       ],
-      { windowsHide: false },
-      () => undefined,
+      { detached: true, stdio: 'ignore', windowsHide: false },
     )
+    child.unref()
     return
   }
   openExternalUrl(url)

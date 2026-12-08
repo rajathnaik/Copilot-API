@@ -65,6 +65,7 @@ $toggleSharingItem = New-Object System.Windows.Forms.ToolStripMenuItem 'Start Sh
 $toggleSharingItem.Enabled = $false
 $refreshModelsItem = New-Object System.Windows.Forms.ToolStripMenuItem 'Refresh Models'
 $refreshModelsItem.Enabled = $false
+$checkUpdatesItem = New-Object System.Windows.Forms.ToolStripMenuItem 'Check for Updates'
 $quitItem = New-Object System.Windows.Forms.ToolStripMenuItem 'Quit ModelBridge Host'
 
 $openItem.Add_Click({ Emit-Event 'open' })
@@ -73,6 +74,7 @@ $copyKeyItem.Add_Click({ Emit-Event 'copy-key' })
 $copyBothItem.Add_Click({ Emit-Event 'copy-both' })
 $toggleSharingItem.Add_Click({ Emit-Event 'toggle-sharing' })
 $refreshModelsItem.Add_Click({ Emit-Event 'refresh-models' })
+$checkUpdatesItem.Add_Click({ Emit-Event 'check-updates' })
 $quitItem.Add_Click({ Emit-Event 'quit' })
 
 $menu = New-Object System.Windows.Forms.ContextMenuStrip
@@ -86,6 +88,7 @@ $menu = New-Object System.Windows.Forms.ContextMenuStrip
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 [void]$menu.Items.Add($toggleSharingItem)
 [void]$menu.Items.Add($refreshModelsItem)
+[void]$menu.Items.Add($checkUpdatesItem)
 [void]$menu.Items.Add((New-Object System.Windows.Forms.ToolStripSeparator))
 [void]$menu.Items.Add($quitItem)
 
@@ -149,6 +152,13 @@ $handleCommand = {
         } catch {}
       }
     }
+    'toast' {
+      if ($msg.text) {
+        try {
+          $notifyIcon.ShowBalloonTip(3000, 'ModelBridge Host', [string]$msg.text, [System.Windows.Forms.ToolTipIcon]::Info)
+        } catch {}
+      }
+    }
     'state' {
       if ($msg.status) { $statusItem.Text = [string]$msg.status }
       if ($msg.tooltip) {
@@ -164,11 +174,13 @@ $handleCommand = {
       $toggleSharingItem.Text = if ($sharing) { 'Stop Sharing' } else { 'Start Sharing' }
       $toggleSharingItem.Enabled = $sharing -or $canShare
       $refreshModelsItem.Enabled = $signedIn
+      if ($msg.updateLabel) { $checkUpdatesItem.Text = [string]$msg.updateLabel }
     }
   }
 }
 
-$script:readTask = [Console]::In.ReadLineAsync()
+$stdinReader = New-Object System.IO.StreamReader([Console]::OpenStandardInput(), [System.Text.Encoding]::UTF8)
+$script:readTask = $stdinReader.ReadLineAsync()
 $script:tickCount = 0
 
 $pollTimer = New-Object System.Windows.Forms.Timer
@@ -187,7 +199,7 @@ $pollTimer.Add_Tick({
       & $shutdown
       return
     }
-    $script:readTask = [Console]::In.ReadLineAsync()
+    $script:readTask = $stdinReader.ReadLineAsync()
     if ($line.Trim().Length -gt 0) { & $handleCommand $line }
   }
   $script:tickCount++
@@ -215,6 +227,7 @@ const trayEventSchema = z.object({
     'copy-both',
     'toggle-sharing',
     'refresh-models',
+    'check-updates',
     'power-resume',
     'quit',
   ]),
@@ -228,6 +241,7 @@ export type TrayEventName = Exclude<
 export interface TrayBridge {
   update(snapshot: HostSnapshot): void
   copy(text: string, toast?: string): void
+  notify(text: string): void
   dispose(): Promise<void>
 }
 
@@ -244,6 +258,11 @@ function buildTraySummary(snapshot: HostSnapshot) {
     snapshot.tunnel.running ?
       `ModelBridge Host — Sharing (${snapshot.copilot.modelCount} models)`
     : `ModelBridge Host — ${status}`
+  const updateLabel =
+    snapshot.updates.phase === 'available' && snapshot.updates.latest ?
+      `Update Available (v${snapshot.updates.latest.version})…`
+    : snapshot.updates.phase === 'checking' ? 'Checking for Updates…'
+    : 'Check for Updates'
   return {
     cmd: 'state',
     status,
@@ -252,6 +271,7 @@ function buildTraySummary(snapshot: HostSnapshot) {
     hasUrl: snapshot.tunnel.url !== null,
     canShare: snapshot.copilot.signedIn && snapshot.tunnel.user !== null,
     signedIn: snapshot.copilot.signedIn,
+    updateLabel,
   }
 }
 
@@ -316,6 +336,12 @@ export function startTrayBridge(options: {
     }
   })
 
+  child.stderr.setEncoding('utf8')
+  child.stderr.on('data', (chunk: string) => {
+    const trimmed = chunk.trim()
+    if (trimmed) options.onError?.(trimmed)
+  })
+
   child.on('error', (error) => {
     options.onError?.(error.message)
   })
@@ -341,6 +367,9 @@ export function startTrayBridge(options: {
     },
     copy(text, toast) {
       send({ cmd: 'copy', text, ...(toast ? { toast } : {}) })
+    },
+    notify(text) {
+      send({ cmd: 'toast', text })
     },
     async dispose() {
       if (closed) return

@@ -1,5 +1,9 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import type { Source } from '@modelbridge/runtime/contracts'
+import {
+  isSourceEnabled,
+  POOL_SOURCE_ID,
+  type Source,
+} from '@modelbridge/runtime/contracts'
 import type { AppStatus, SourceHealth } from './types'
 import { formatDateTime, plural } from './format'
 import type { Run } from './shared'
@@ -225,6 +229,12 @@ export function SourceCard({
   codexModel,
   busy,
   run,
+  priority,
+  showEnableToggle = false,
+  canMoveUp = false,
+  canMoveDown = false,
+  onMoveUp,
+  onMoveDown,
   children,
 }: {
   source: Source
@@ -232,24 +242,98 @@ export function SourceCard({
   codexModel: string | null
   busy: boolean
   run: Run
+  priority?: number
+  showEnableToggle?: boolean
+  canMoveUp?: boolean
+  canMoveDown?: boolean
+  onMoveUp?: () => void
+  onMoveDown?: () => void
   children?: ReactNode
 }) {
   const [mode, setMode] = useState<'view' | 'edit' | 'remove'>('view')
+  const enabled = isSourceEnabled(source)
   const health = status.sourceHealth[source.id]
   const usedByCodex =
     codexModel?.startsWith(`${source.id}/`) ? codexModel : null
+  const inCodexPool = Boolean(
+    enabled && codexModel?.startsWith(`${POOL_SOURCE_ID}/`),
+  )
   const duplicate = isDuplicate(source, status.sources)
   return (
-    <article className="source-card" data-source-id={source.id}>
+    <article
+      className={`source-card${enabled ? '' : ' disabled'}`}
+      data-source-id={source.id}
+    >
       <div className="source-head">
         <div className="source-title">
+          {showEnableToggle && (
+            <label
+              className="source-toggle"
+              title={
+                enabled ?
+                  'Uncheck to pause this host without removing it'
+                : 'Check to re-enable this host'
+              }
+            >
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={enabled}
+                aria-label={`Use ${source.label}`}
+                onChange={(event) =>
+                  void run(() =>
+                    window.modelbridge.setSourceEnabled(
+                      source.id,
+                      event.target.checked,
+                    ),
+                  )
+                }
+              />
+            </label>
+          )}
+          {priority !== undefined && (
+            <span
+              className="badge priority"
+              title={`Priority #${priority} in host pool`}
+            >
+              #{priority}
+            </span>
+          )}
           <strong>{source.label}</strong>
           <span className="badge">{sourceKinds[source.kind]}</span>
+          {!enabled && <span className="badge near">Paused</span>}
           <Health health={health} />
           {usedByCodex && <span className="badge info">Used by Codex</span>}
+          {!usedByCodex && inCodexPool && (
+            <span className="badge info">In Codex pool</span>
+          )}
           {duplicate && <span className="badge near">Duplicate</span>}
         </div>
         <div className="source-actions">
+          {(onMoveUp || onMoveDown) && (
+            <>
+              <button
+                type="button"
+                className="priority-btn"
+                title="Move up in priority"
+                aria-label={`Move ${source.label} up in priority`}
+                disabled={busy || !canMoveUp}
+                onClick={onMoveUp}
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                className="priority-btn"
+                title="Move down in priority"
+                aria-label={`Move ${source.label} down in priority`}
+                disabled={busy || !canMoveDown}
+                onClick={onMoveDown}
+              >
+                ↓
+              </button>
+            </>
+          )}
           <button
             disabled={busy}
             onClick={() =>

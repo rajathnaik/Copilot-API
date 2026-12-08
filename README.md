@@ -7,34 +7,57 @@ The new desktop structure retains the original Copilot API's direct
 authentication, token exchange, forwarding and protocol translations.
 **There is no Copilot SDK integration.**
 
-**Development pre-release: 0.1.15**, the latest ModelBridge release.
+**Development pre-release: 0.1.16**, the latest ModelBridge release.
 
 I download the unsigned Windows downloads from the
-[ModelBridge 0.1.15 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.15):
+[ModelBridge 0.1.16 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.16):
 
-- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.15/ModelBridge.Setup.0.1.15.exe)
-- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.15/ModelBridge.Setup.0.1.15.exe.sha256)
-- [ModelBridge Host portable EXE](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.15/ModelBridgeHost.0.1.15.exe)
-- [ModelBridge Host SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.15/ModelBridgeHost.0.1.15.exe.sha256)
-- [ModelBridge Host standalone Node bundle (ZIP)](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.15/ModelBridgeHost-bundle.0.1.15.zip)
-- [ModelBridge Host standalone bundle SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.15/ModelBridgeHost-bundle.0.1.15.zip.sha256)
+- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.16/ModelBridge.Setup.0.1.16.exe)
+- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.16/ModelBridge.Setup.0.1.16.exe.sha256)
+- [ModelBridge Host portable EXE](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.16/ModelBridgeHost.0.1.16.exe)
+- [ModelBridge Host SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.16/ModelBridgeHost.0.1.16.exe.sha256)
+- [ModelBridge Host standalone Node bundle (ZIP)](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.16/ModelBridgeHost-bundle.0.1.16.zip)
+- [ModelBridge Host standalone bundle SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.16/ModelBridgeHost-bundle.0.1.16.zip.sha256)
 
-I compare `Get-FileHash .\ModelBridge.Setup.0.1.15.exe -Algorithm SHA256`
+I compare `Get-FileHash .\ModelBridge.Setup.0.1.16.exe -Algorithm SHA256`
 with the downloaded checksum before running the installer. Windows may warn
 about an unknown publisher because this development build is not code-signed.
 I use the same installer on the host and client machines, run the portable
-`ModelBridgeHost.0.1.15.exe`, or extract `ModelBridgeHost-bundle.0.1.15.zip`
+`ModelBridgeHost.0.1.16.exe`, or extract `ModelBridgeHost-bundle.0.1.16.zip`
 on a host-only machine. In the extracted folder, I run
 `Install-ModelBridgeHost-Prerequisites.bat` to check for Node.js 22+ and the
 Microsoft Dev Tunnels CLI, then start the host with `Start-ModelBridgeHost.cmd`.
-If 0.1.3 or later is installed, I can use **Update to 0.1.15** in the app
+If 0.1.3 or later is installed, I can use **Update to 0.1.16** in the app
 instead of reinstalling.
 
 To build the unsigned Windows development installer locally, I run
 `bun run --cwd apps/modelbridge package:win`. Its output is
-`apps/modelbridge/release/ModelBridge.Setup.0.1.15.exe`. This is a test
+`apps/modelbridge/release/ModelBridge.Setup.0.1.16.exe`. This is a test
 candidate, not a verified production release; installation/upgrade/uninstall
 and the real two-machine acceptance test are still pending.
+
+## What's new in 0.1.16: Standalone Host fixes, self-updater, and multi-host priority pool
+
+- **Fixed Start with Windows crash in ModelBridge Host.** I replaced the
+  `reg.exe` startup call with a pure-Node Windows `.lnk` writer targeting the
+  per-user Startup folder (`%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\ModelBridgeHost.lnk`)
+  and detached the Edge status window so corporate EDR never kills the host
+  when toggling auto-start.
+- **Fixed frozen system tray right-click menu in ModelBridge Host.** I replaced
+  the blocking `[Console]::In.ReadLineAsync()` call in the WinForms tray helper
+  with a stream reader over `OpenStandardInput()` so the tray context menu
+  (**Open ModelBridge Host**, **Start/Stop Sharing**, **Check for Updates**,
+  **Quit Host**) opens immediately on right-click and shows toast notifications.
+- **Added Check for Updates and one-click verified bundle self-update.** Both
+  the ModelBridge Host UI and tray menu can now check GitHub Releases for newer
+  versions, verify the `.sha256` checksum, extract the standalone bundle ZIP in
+  pure Node, atomically swap the bundle files, and restart the host.
+- **Added multi-host enable checkboxes, priority ordering, and automatic pooled
+  failover.** In ModelBridge, I can now check or uncheck individual hosts to
+  pause them without deleting their keys, reorder hosts (`#1 → #2 → #3`) with
+  priority buttons, and select **Host Pool (Priority)** models (`pool/<model>`)
+  in Codex, Claude Code, VS Code, or Apps so requests automatically fail over
+  across enabled hosts on offline/timeout/429/5xx errors.
 
 ## What's new in 0.1.15: Bundled prerequisite setup
 

@@ -217,6 +217,18 @@ export function renderHostPage(): string {
 
     <div id="globalError" class="banner error hidden"></div>
 
+    <div id="updateBanner" class="banner info hidden" style="display:flex;flex-direction:column;gap:8px">
+      <div class="between">
+        <span id="updateBannerText" style="font-weight:600"></span>
+        <span id="updateBannerPct" class="small"></span>
+      </div>
+      <div id="updateProgressWrap" class="bar hidden"><div id="updateProgressBar" class="bar-fill" style="width:0%"></div></div>
+      <div class="row">
+        <button id="installUpdateBtn" class="primary" style="flex:1">Update &amp; Restart</button>
+        <button id="openReleaseBtn">Release Notes</button>
+      </div>
+    </div>
+
     <!-- Sharing & Client Credentials -->
     <div class="card">
       <div class="card-title">
@@ -378,12 +390,20 @@ export function renderHostPage(): string {
         <div class="row">
           <select id="checkMinutesSelect" title="Periodic relay check interval">
             <option value="0">On events</option>
-            <option value="5">Every 5m</option>
             <option value="15">Every 15m</option>
             <option value="30">Every 30m</option>
+            <option value="60">Every 60m</option>
           </select>
           <input id="autoReconnectToggle" type="checkbox" />
         </div>
+      </div>
+
+      <div class="toggle-row" style="border-top:1px solid var(--border);padding-top:8px">
+        <label>
+          <span>Updates</span>
+          <span id="updateHint" class="small">Check GitHub Releases for newer builds</span>
+        </label>
+        <button id="checkUpdatesBtn">Check for Updates</button>
       </div>
     </div>
 
@@ -649,6 +669,63 @@ export function renderHostPage(): string {
       $('autoReconnectToggle').checked = s.settings.autoReconnect;
       $('checkMinutesSelect').value = String(s.settings.checkMinutes);
       $('checkMinutesSelect').disabled = !s.settings.autoReconnect;
+
+      // Updates
+      const u = s.updates;
+      if (u) {
+        const checkBtn = $('checkUpdatesBtn');
+        const busyUpdate = u.phase === 'checking' || u.phase === 'downloading' || u.phase === 'installing';
+        checkBtn.disabled = busyUpdate;
+        checkBtn.textContent = u.phase === 'checking' ? 'Checking…' : 'Check for Updates';
+
+        if (u.phase === 'checking') {
+          $('updateHint').textContent = 'Checking GitHub Releases…';
+        } else if (u.phase === 'current') {
+          $('updateHint').textContent = 'Up to date (v' + u.current + ')';
+        } else if (u.phase === 'available' && u.latest) {
+          $('updateHint').textContent = 'v' + u.latest.version + ' available';
+        } else if (u.phase === 'downloading') {
+          $('updateHint').textContent = 'Downloading update…';
+        } else if (u.phase === 'installing') {
+          $('updateHint').textContent = 'Installing & restarting…';
+        } else if (u.phase === 'error') {
+          $('updateHint').textContent = u.error || 'Update check failed';
+        } else {
+          $('updateHint').textContent = 'Check GitHub Releases for newer builds';
+        }
+
+        const banner = $('updateBanner');
+        const showBanner = Boolean(u.latest && (u.phase === 'available' || u.phase === 'downloading' || u.phase === 'installing'));
+        if (showBanner && u.latest) {
+          banner.classList.remove('hidden');
+          const pct = u.progress !== null ? Math.round(u.progress * 100) : null;
+          if (u.phase === 'downloading') {
+            $('updateBannerText').textContent = 'Downloading v' + u.latest.version + '…';
+            $('updateBannerPct').textContent = pct !== null ? (pct + '%') : '';
+            $('updateProgressWrap').classList.remove('hidden');
+            $('updateProgressBar').style.width = (pct !== null ? pct : 15) + '%';
+          } else if (u.phase === 'installing') {
+            $('updateBannerText').textContent = 'Applying v' + u.latest.version + ' & restarting…';
+            $('updateBannerPct').textContent = '100%';
+            $('updateProgressWrap').classList.remove('hidden');
+            $('updateProgressBar').style.width = '100%';
+          } else {
+            $('updateBannerText').textContent = 'ModelBridge Host v' + u.latest.version + ' is available';
+            $('updateBannerPct').textContent = 'Current v' + u.current;
+            $('updateProgressWrap').classList.add('hidden');
+          }
+          const installBtn = $('installUpdateBtn');
+          if (u.canAutoUpdate) {
+            installBtn.classList.remove('hidden');
+            installBtn.disabled = u.phase !== 'available';
+            installBtn.textContent = u.phase === 'downloading' ? 'Downloading…' : u.phase === 'installing' ? 'Restarting…' : 'Update & Restart';
+          } else {
+            installBtn.classList.add('hidden');
+          }
+        } else {
+          banner.classList.add('hidden');
+        }
+      }
     }
 
     async function poll() {
@@ -734,6 +811,13 @@ export function renderHostPage(): string {
     $('autoResumeToggle').onchange = () => runAction(() => api('/api/settings', { autoResumeSharing: $('autoResumeToggle').checked }));
     $('autoReconnectToggle').onchange = () => runAction(() => api('/api/settings', { autoReconnect: $('autoReconnectToggle').checked }));
     $('checkMinutesSelect').onchange = () => runAction(() => api('/api/settings', { checkMinutes: Number($('checkMinutesSelect').value) }));
+    $('checkUpdatesBtn').onclick = () => runAction(() => api('/api/updates/check', {}));
+    $('installUpdateBtn').onclick = () => runAction(() => api('/api/updates/install', {}));
+    $('openReleaseBtn').onclick = () => {
+      if (currentState && currentState.updates && currentState.updates.latest) {
+        void api('/api/open-url', { url: currentState.updates.latest.pageUrl });
+      }
+    };
 
     $('quitBtn').onclick = () => runAction(async () => {
       if (!confirm('Quit ModelBridge Host? Remote clients will lose access until you start it again.')) return;

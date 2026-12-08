@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { Role } from '@modelbridge/runtime/contracts'
+import { POOL_SOURCE_ID, type Role } from '@modelbridge/runtime/contracts'
 import type { AppStatus } from './types'
 import { plural } from './format'
 import { sharedModelIds, type Run } from './shared'
@@ -45,6 +45,13 @@ export function ModelsPanel({
   const shared = sharedModelIds(status)
   const host = role === 'host'
   const codexModel = useCodexModel(status)
+  const moveSource = (index: number, delta: -1 | 1) => {
+    const target = index + delta
+    if (target < 0 || target >= status.sources.length) return
+    const next = status.sources.map((source) => source.id)
+    ;[next[index], next[target]] = [next[target], next[index]]
+    void run(() => window.modelbridge.reorderSources(next))
+  }
   const refreshAll = () => {
     const beforeIds = new Set(status.models.map((model) => model.id))
     let nextStatus: AppStatus | null = null
@@ -80,7 +87,7 @@ export function ModelsPanel({
             <button onClick={onSetUp}>Manage hosts</button>
           </div>
         : <div className="source-cards">
-            {status.sources.map((source) => (
+            {status.sources.map((source, index) => (
               <SourceCard
                 key={source.id}
                 source={source}
@@ -88,6 +95,20 @@ export function ModelsPanel({
                 codexModel={codexModel}
                 busy={busy}
                 run={run}
+                showEnableToggle
+                priority={status.sources.length >= 2 ? index + 1 : undefined}
+                canMoveUp={index > 0}
+                canMoveDown={index < status.sources.length - 1}
+                onMoveUp={
+                  status.sources.length >= 2 ?
+                    () => moveSource(index, -1)
+                  : undefined
+                }
+                onMoveDown={
+                  status.sources.length >= 2 ?
+                    () => moveSource(index, 1)
+                  : undefined
+                }
               >
                 <div className="source">
                   <label className="checkbox">
@@ -171,7 +192,14 @@ export function ModelsPanel({
                   {status.models.map((model) => (
                     <tr key={model.id}>
                       <td>{model.name}</td>
-                      <td>{model.sourceLabel}</td>
+                      <td>
+                        {(
+                          model.sourceId === POOL_SOURCE_ID
+                          && model.poolSourceIds?.length
+                        ) ?
+                          `${model.sourceLabel} (${plural(model.poolSourceIds.length, 'active host')})`
+                        : model.sourceLabel}
+                      </td>
                       <td>
                         {(
                           model.upstreamProtocol
