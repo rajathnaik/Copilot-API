@@ -10,6 +10,9 @@
 !ifndef MB_DATA_REGISTRY_KEY
   !define MB_DATA_REGISTRY_KEY "Software\ModelBridge"
 !endif
+!ifndef MB_DEFAULT_DATA_DIR
+  !define MB_DEFAULT_DATA_DIR "C:\MB\Data"
+!endif
 
 Var MBDataDir
 Var MBPreviousDataDir
@@ -52,7 +55,11 @@ FunctionEnd
 Function MBLoadDataDir
   ReadRegStr $MBPreviousDataDir HKCU "${MB_DATA_REGISTRY_KEY}" "DataDir"
   ${If} $MBPreviousDataDir == ""
-    StrCpy $MBPreviousDataDir "$APPDATA\ModelBridge"
+    ${If} ${FileExists} "$APPDATA\ModelBridge\state.json"
+      StrCpy $MBPreviousDataDir "$APPDATA\ModelBridge"
+    ${Else}
+      StrCpy $MBPreviousDataDir "${MB_DEFAULT_DATA_DIR}"
+    ${EndIf}
   ${EndIf}
   ${If} $MBDataDir == ""
     StrCpy $MBDataDir $MBPreviousDataDir

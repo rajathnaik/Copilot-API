@@ -1,6 +1,9 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { isCompiledExecutable, launcherScriptEnvVar } from './paths'
+
+export { isCompiledExecutable, launcherScriptEnvVar }
 
 export const startupShortcutName = 'ModelBridgeHost.lnk'
 
@@ -23,8 +26,6 @@ export interface ShortcutSpec {
   description?: string
   showCommand?: number
 }
-
-export const launcherScriptEnvVar = 'MODELBRIDGE_HOST_LAUNCHER_SCRIPT'
 
 // Windows Shell Link ([MS-SHLLINK]) constants.
 const shellLinkHeaderSize = 0x4c
@@ -357,18 +358,6 @@ export function formatLauncherStartupCommand(
   dataDir?: string,
 ): string {
   return `"${runtimeExecutablePath}" ${formatLauncherStartupArguments(launcherScriptPath, dataDir)}`
-}
-
-export function isCompiledExecutable(
-  execPath: string = process.execPath,
-): boolean {
-  const base = path.basename(execPath).toLowerCase()
-  return (
-    base !== 'bun.exe'
-    && base !== 'bun'
-    && base !== 'node.exe'
-    && base !== 'node'
-  )
 }
 
 export function createWindowsStartupManager(

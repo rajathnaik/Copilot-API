@@ -15,6 +15,7 @@ export const allowedBundleFiles = new Set([
   'modelbridge-host.mjs',
   'host-launcher.mjs',
   'Start-ModelBridgeHost.cmd',
+  'Install-ModelBridgeHost.bat',
   'Install-ModelBridgeHost-Prerequisites.bat',
   'README.txt',
 ])

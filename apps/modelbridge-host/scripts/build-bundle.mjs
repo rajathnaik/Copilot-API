@@ -85,6 +85,14 @@ fs.writeFileSync(
   'utf8',
 )
 
+const installerName = 'Install-ModelBridgeHost.bat'
+const installerBat = path.join(bundleDir, installerName)
+const installerSource = fs.readFileSync(
+  path.join(scriptDir, installerName),
+  'utf8',
+)
+fs.writeFileSync(installerBat, installerSource.replace(/\r?\n/g, '\r\n'))
+
 const prerequisitesName = 'Install-ModelBridgeHost-Prerequisites.bat'
 const prerequisitesBat = path.join(bundleDir, prerequisitesName)
 const prerequisitesSource = fs.readFileSync(
@@ -115,6 +123,11 @@ fs.writeFileSync(
     '  It asks before installing missing tools via WinGet. The Node.js',
     '  installer may ask for administrator approval.',
     '',
+    'Install to a custom folder (defaults to C:\\MB\\Host):',
+    `  Double-click ${installerName} to copy this bundle into C:\\MB\\Host`,
+    '  (or any custom folder you choose) and optionally migrate existing data.',
+    '  You can also extract and run directly from any writable folder.',
+    '',
     'Quick Start:',
     '  Double-click Start-ModelBridgeHost.cmd, or run:',
     '    node host-launcher.mjs start               Start in background & open status window',
@@ -129,7 +142,8 @@ fs.writeFileSync(
     '  - Credit limits are soft (warn-only) and never hard-block requests.',
     '  - Sleep / Modern Standby is left under Windows control; the tunnel',
     '    watchdog automatically reconnects when the laptop wakes.',
-    '  - Data & logs live in %APPDATA%\\ModelBridgeHost (override with --data-dir).',
+    '  - Portable data, credentials, logs, and UI profile stay inside',
+    '    <host-folder>\\data (nothing is written to AppData; override with --data-dir).',
     '',
   ].join('\r\n'),
   'utf8',
@@ -139,6 +153,7 @@ const files = [
   hostBundle,
   launcherBundle,
   startCmd,
+  installerBat,
   prerequisitesBat,
   readmeTxt,
 ]

@@ -90,7 +90,10 @@ app.setName('ModelBridge')
 app.setAppUserModelId('com.rajathnaik.modelbridge')
 const override = app.commandLine.getSwitchValue('user-data-dir')
 const installDir = path.dirname(process.execPath)
-const defaultDataDir = path.join(app.getPath('appData'), 'ModelBridge')
+const defaultDataDir =
+  app.isPackaged && process.platform === 'win32' ?
+    'C:\\MB\\Data'
+  : path.join(app.getPath('appData'), 'ModelBridge')
 app.setPath(
   'userData',
   override ? path.resolve(override)

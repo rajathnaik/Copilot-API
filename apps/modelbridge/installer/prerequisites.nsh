@@ -216,7 +216,19 @@ Var MBMachineCliRoot
   FunctionEnd
 !endif
 
+!ifndef MB_DEFAULT_INSTALL_DIR
+  !define MB_DEFAULT_INSTALL_DIR "C:\MB\ModelBridge"
+!endif
+
 !macro customInit
+  !ifmacrodef GetDParameter
+    ${If} $perUserInstallationFolder == ""
+      !insertmacro GetDParameter $0
+      ${If} $0 == ""
+        StrCpy $INSTDIR "${MB_DEFAULT_INSTALL_DIR}"
+      ${EndIf}
+    ${EndIf}
+  !endif
   ReadEnvStr $MBOriginalPath "PATH"
   StrCpy $MBHost "1"
   StrCpy $MBReady "0"

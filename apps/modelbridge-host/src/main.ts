@@ -118,7 +118,7 @@ export async function runCli(
 
   const openUi = () => {
     if (!uiServer) return
-    openStatusWindow(uiServer.launchUrl)
+    openStatusWindow(uiServer.launchUrl, dataDir)
   }
 
   const shutdown = async () => {

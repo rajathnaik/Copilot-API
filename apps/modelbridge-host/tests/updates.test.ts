@@ -200,6 +200,11 @@ describe('standalone host updates', () => {
           deflate: true,
         },
         {
+          name: 'ModelBridgeHost-bundle/Install-ModelBridgeHost.bat',
+          content: '@echo off\r\necho install\r\n',
+          deflate: true,
+        },
+        {
           name: 'ModelBridgeHost-bundle/README.txt',
           content: 'new readme',
           deflate: false,
@@ -208,8 +213,13 @@ describe('standalone host updates', () => {
         { name: 'unexpected.exe', content: 'nope', deflate: false },
       ])
 
+      const portableData = path.join(dir, 'data')
+      fs.mkdirSync(portableData, { recursive: true })
+      fs.writeFileSync(path.join(portableData, 'state.json'), '{"keep":true}')
+
       const written = applyBundleZip(zip, dir)
       expect(written.sort()).toEqual([
+        'Install-ModelBridgeHost.bat',
         'README.txt',
         'host-launcher.mjs',
         'modelbridge-host.mjs',
@@ -220,6 +230,9 @@ describe('standalone host updates', () => {
       expect(fs.readFileSync(path.join(dir, 'host-launcher.mjs'), 'utf8')).toBe(
         'new launcher',
       )
+      expect(
+        fs.readFileSync(path.join(portableData, 'state.json'), 'utf8'),
+      ).toBe('{"keep":true}')
       expect(fs.existsSync(path.join(dir, 'unexpected.exe'))).toBe(false)
       expect(fs.existsSync(path.join(path.dirname(dir), 'evil.txt'))).toBe(
         false,
