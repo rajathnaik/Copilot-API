@@ -7,34 +7,57 @@ The new desktop structure retains the original Copilot API's direct
 authentication, token exchange, forwarding and protocol translations.
 **There is no Copilot SDK integration.**
 
-**Development pre-release: 0.1.16**, the latest ModelBridge release.
+**Development pre-release: 0.1.17**, the latest ModelBridge release.
 
 I download the unsigned Windows downloads from the
-[ModelBridge 0.1.16 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.16):
+[ModelBridge 0.1.17 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.17):
 
-- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.16/ModelBridge.Setup.0.1.16.exe)
-- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.16/ModelBridge.Setup.0.1.16.exe.sha256)
-- [ModelBridge Host portable EXE](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.16/ModelBridgeHost.0.1.16.exe)
-- [ModelBridge Host SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.16/ModelBridgeHost.0.1.16.exe.sha256)
-- [ModelBridge Host standalone Node bundle (ZIP)](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.16/ModelBridgeHost-bundle.0.1.16.zip)
-- [ModelBridge Host standalone bundle SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.16/ModelBridgeHost-bundle.0.1.16.zip.sha256)
+- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.17/ModelBridge.Setup.0.1.17.exe)
+- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.17/ModelBridge.Setup.0.1.17.exe.sha256)
+- [ModelBridge Host portable EXE](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.17/ModelBridgeHost.0.1.17.exe)
+- [ModelBridge Host SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.17/ModelBridgeHost.0.1.17.exe.sha256)
+- [ModelBridge Host standalone Node bundle (ZIP)](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.17/ModelBridgeHost-bundle.0.1.17.zip)
+- [ModelBridge Host standalone bundle SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.17/ModelBridgeHost-bundle.0.1.17.zip.sha256)
 
-I compare `Get-FileHash .\ModelBridge.Setup.0.1.16.exe -Algorithm SHA256`
+I compare `Get-FileHash .\ModelBridge.Setup.0.1.17.exe -Algorithm SHA256`
 with the downloaded checksum before running the installer. Windows may warn
 about an unknown publisher because this development build is not code-signed.
-I use the same installer on the host and client machines, run the portable
-`ModelBridgeHost.0.1.16.exe`, or extract `ModelBridgeHost-bundle.0.1.16.zip`
-on a host-only machine. In the extracted folder, I run
+I use the same installer on the host and client machines (fresh installs default
+to `C:\MB\ModelBridge` and `C:\MB\Data`, customizable in the wizard), run the
+portable `ModelBridgeHost.0.1.17.exe`, or extract
+`ModelBridgeHost-bundle.0.1.17.zip` on a host-only machine. In the extracted
+folder, I can run `Install-ModelBridgeHost.bat` to install into `C:\MB\Host`
+(or any custom folder) with all data, credentials, logs, and UI profile kept
+portable inside `<host-folder>\data` (nothing stored in `AppData`), run
 `Install-ModelBridgeHost-Prerequisites.bat` to check for Node.js 22+ and the
-Microsoft Dev Tunnels CLI, then start the host with `Start-ModelBridgeHost.cmd`.
-If 0.1.3 or later is installed, I can use **Update to 0.1.16** in the app
+Microsoft Dev Tunnels CLI, and start the host with `Start-ModelBridgeHost.cmd`.
+If 0.1.3 or later is installed, I can use **Update to 0.1.17** in the app
 instead of reinstalling.
 
 To build the unsigned Windows development installer locally, I run
 `bun run --cwd apps/modelbridge package:win`. Its output is
-`apps/modelbridge/release/ModelBridge.Setup.0.1.16.exe`. This is a test
+`apps/modelbridge/release/ModelBridge.Setup.0.1.17.exe`. This is a test
 candidate, not a verified production release; installation/upgrade/uninstall
 and the real two-machine acceptance test are still pending.
+
+## What's new in 0.1.17: Custom `C:\MB` install paths and portable Standalone Host data
+
+- **Desktop installer defaults moved out of `AppData` to `C:\MB`.** Fresh
+  Windows installs of ModelBridge now default to `C:\MB\ModelBridge` for the
+  application and `C:\MB\Data` for settings, credentials, logs, and usage
+  history (still customizable in the wizard and via `/D=` / `/DATADIR=`, while
+  existing installations and legacy `%APPDATA%\ModelBridge` profiles upgrade in
+  place without losing data).
+- **Standalone ModelBridge Host is now fully portable.** Both the standalone
+  Node bundle (`ModelBridgeHost-bundle.0.1.17.zip`) and `ModelBridgeHost.exe`
+  store state, credentials, logs, usage, and the Edge `--app` UI profile inside
+  `<host-folder>\data` next to the host files—nothing is written to `AppData`.
+- **Added `Install-ModelBridgeHost.bat` inside the standalone bundle.** I
+  included a plain, no-admin Windows batch installer that defaults to
+  `C:\MB\Host` (customizable), verifies folder writability, stops any running
+  host in the destination before upgrading, optionally migrates existing
+  `%APPDATA%\ModelBridgeHost` data into `<install-folder>\data`, and is kept
+  updated automatically by the built-in self-updater.
 
 ## What's new in 0.1.16: Standalone Host fixes, self-updater, and multi-host priority pool
 
@@ -168,10 +191,13 @@ portable Windows executable (`ModelBridgeHost.exe`).
   with a compact status/setup window (Copy URL, Copy Key, Copy Both, live key
   rotation, Start with Windows, auto-resume sharing on boot/wake, tunnel
   reconnect watchdog, and basic usage/premium limits).
-- **Isolated state & port.** It stores its data separately in
-  `%APPDATA%\ModelBridgeHost` and listens on port `4323` by default so it can
-  coexist cleanly with the full ModelBridge desktop app.
-- **Dev & build commands.** I run `bun run dev:host` during development and
+- **Portable isolated state & port.** It keeps its state, credentials, logs,
+  and UI profile inside `<host-folder>\data` next to the bundle or executable
+  (nothing written to `AppData`; `Install-ModelBridgeHost.bat` defaults to
+  `C:\MB\Host`) and listens on port `4323` by default so it can coexist cleanly
+  with the full ModelBridge desktop app (`C:\MB\ModelBridge` and `C:\MB\Data`).
+- **Dev & build commands.** I run `bun run dev:host` during development,
+  `bun run build:host:bundle` to build the standalone Node bundle, and
   `bun run build:host` to produce `apps/modelbridge-host/release/ModelBridgeHost.exe`.
 
 ## What's new in 0.1.9: one-click model refresh and stale app detection

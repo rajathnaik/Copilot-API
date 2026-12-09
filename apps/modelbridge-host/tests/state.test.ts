@@ -2,7 +2,13 @@ import { describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import {
+  defaultWindowsInstallRoot,
+  launcherScriptEnvVar,
+  resolvePortableRootDir,
+} from '../src/paths'
 import { defaultDataDir, defaultHostPort, HostStateStore } from '../src/state'
+import { uiProfileDir } from '../src/window-launcher'
 
 function tempDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'mbh-state-'))
@@ -52,6 +58,50 @@ describe('HostStateStore', () => {
     const custom = path.join(os.tmpdir(), 'mbh-custom-profile')
     expect(defaultDataDir({ MODELBRIDGE_HOST_DATA_DIR: custom })).toBe(
       path.resolve(custom),
+    )
+  })
+
+  test('resolves portable <host-folder>/data for bundle scripts, launcher env, and compiled exe', () => {
+    const bundleRoot = path.join(os.tmpdir(), 'mbh-portable-root')
+    const launcherScript = path.join(bundleRoot, 'host-launcher.mjs')
+    const hostScript = path.join(bundleRoot, 'modelbridge-host.mjs')
+    const compiledExe = path.join(bundleRoot, 'ModelBridgeHost.exe')
+
+    expect(
+      resolvePortableRootDir(
+        { [launcherScriptEnvVar]: launcherScript },
+        ['node.exe', 'other.js'],
+        'C:\\Program Files\\nodejs\\node.exe',
+      ),
+    ).toBe(path.resolve(bundleRoot))
+
+    expect(
+      defaultDataDir(
+        {},
+        ['node.exe', hostScript],
+        'C:\\Program Files\\nodejs\\node.exe',
+      ),
+    ).toBe(path.join(path.resolve(bundleRoot), 'data'))
+
+    expect(defaultDataDir({}, [compiledExe], compiledExe)).toBe(
+      path.join(path.resolve(bundleRoot), 'data'),
+    )
+
+    if (process.platform === 'win32') {
+      expect(
+        defaultDataDir(
+          {},
+          ['bun.exe', 'src/main.ts'],
+          'C:\\Users\\test\\.bun\\bin\\bun.exe',
+        ),
+      ).toBe(path.join(defaultWindowsInstallRoot, 'data'))
+    }
+  })
+
+  test('places Edge UI profile inside the active host data directory', () => {
+    const custom = path.join(os.tmpdir(), 'mbh-ui-data')
+    expect(uiProfileDir(custom)).toBe(
+      path.join(path.resolve(custom), 'ui-profile'),
     )
   })
 })

@@ -1,7 +1,7 @@
 import { execFile, spawn } from 'node:child_process'
 import fs from 'node:fs'
-import os from 'node:os'
 import path from 'node:path'
+import { defaultDataDir } from './paths'
 
 function findEdgeExecutable(
   env: NodeJS.ProcessEnv = process.env,
@@ -39,9 +39,12 @@ function findEdgeExecutable(
   return candidates.find((file) => fs.existsSync(file)) ?? null
 }
 
-function uiProfileDir(env: NodeJS.ProcessEnv = process.env): string {
-  const base = env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local')
-  return path.join(base, 'ModelBridgeHost', 'ui-profile')
+export function uiProfileDir(
+  dataDir?: string,
+  env: NodeJS.ProcessEnv = process.env,
+): string {
+  const base = dataDir?.trim() ? path.resolve(dataDir) : defaultDataDir(env)
+  return path.join(base, 'ui-profile')
 }
 
 export function openExternalUrl(url: string): void {
@@ -66,10 +69,10 @@ export function openExternalUrl(url: string): void {
  * frameless Edge `--app` popup so it feels like a native utility without
  * bundling Chromium; falls back to the system browser if Edge is absent.
  */
-export function openStatusWindow(url: string): void {
+export function openStatusWindow(url: string, dataDir?: string): void {
   const edge = findEdgeExecutable()
   if (edge) {
-    const profile = uiProfileDir()
+    const profile = uiProfileDir(dataDir)
     fs.mkdirSync(profile, { recursive: true })
     const child = spawn(
       edge,
