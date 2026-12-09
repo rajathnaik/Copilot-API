@@ -103,6 +103,17 @@ echo Portable data folder: "%INSTALL_DIR%\data"
 
 :check_legacy
 set "LEGACY_DIR=%APPDATA%\ModelBridgeHost"
+where node.exe >nul 2>&1
+if not errorlevel 1 (
+  if exist "%LEGACY_DIR%\instance.json" (
+    echo Stopping legacy ModelBridge Host running from "%LEGACY_DIR%"...
+    node.exe "%INSTALL_DIR%\host-launcher.mjs" stop --data-dir "%LEGACY_DIR%" >nul 2>&1
+  ) else if exist "%LEGACY_DIR%\supervisor.json" (
+    echo Stopping legacy ModelBridge Host supervisor from "%LEGACY_DIR%"...
+    node.exe "%INSTALL_DIR%\host-launcher.mjs" stop --data-dir "%LEGACY_DIR%" >nul 2>&1
+  )
+)
+
 if exist "%LEGACY_DIR%\host-state.json" (
   if not exist "%INSTALL_DIR%\data\host-state.json" (
     echo.
@@ -114,16 +125,21 @@ if exist "%LEGACY_DIR%\host-state.json" (
       if errorlevel 1 (
         echo Warning: some legacy files could not be copied from "%LEGACY_DIR%".
       ) else (
+        del /f /q "%INSTALL_DIR%\data\instance.json" "%INSTALL_DIR%\data\supervisor.json" >nul 2>&1
         echo Copied existing host data into "%INSTALL_DIR%\data".
       )
     )
   )
 )
 
-echo.
-echo Note: If Start with Windows was enabled from an earlier folder, open
-echo ModelBridge Host and toggle Start with Windows off and on once so the
-echo Startup shortcut points to "%INSTALL_DIR%".
+set "STARTUP_LNK=%APPDATA%\Microsoft\Windows\Start Menu\Programs\Startup\ModelBridgeHost.lnk"
+if exist "%STARTUP_LNK%" (
+  where node.exe >nul 2>&1
+  if not errorlevel 1 (
+    echo Updating Start with Windows shortcut to point to "%INSTALL_DIR%"...
+    node.exe "%INSTALL_DIR%\host-launcher.mjs" autostart on >nul 2>&1
+  )
+)
 echo.
 
 where node.exe >nul 2>&1

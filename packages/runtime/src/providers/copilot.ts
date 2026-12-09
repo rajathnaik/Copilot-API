@@ -602,32 +602,47 @@ export class CopilotProvider {
       : nativeChatPayload(body, model?.reasoningEfforts)
     const { payload } = prepared
     const agent = nativeInitiatorIsAgent(protocol, payload)
-    const serialized = JSON.stringify(payload)
-    const headers = this.headers(token, false, conversation)
-    if (protocol === 'messages') applyAnthropicHeaders(headers, messageHeaders)
-    headers.set('x-initiator', agent ? 'agent' : 'user')
-    if (/"type":"(?:image_url|image)"/u.test(serialized))
-      headers.set('copilot-vision-request', 'true')
-    const response = await meteredFetch(
-      this.upstream,
-      `${token.api}${protocol === 'messages' ? '/v1/messages' : '/chat/completions'}`,
-      {
-        method: 'POST',
-        headers,
-        body: serialized,
-        redirect: 'error',
-        signal,
-      },
-      report,
-      {
-        model: typeof body.model === 'string' ? body.model : 'unknown',
-        purpose: 'request',
-        client: signal,
-        initiator: agent ? 'agent' : 'user',
-        premium: agent ? 0 : (model?.premiumMultiplier ?? null),
-      },
-      this.now,
-    )
+    const sendNative = (nextPayload: Record<string, unknown>) => {
+      const nextSerialized = JSON.stringify(nextPayload)
+      const headers = this.headers(token, false, conversation)
+      if (protocol === 'messages')
+        applyAnthropicHeaders(headers, messageHeaders)
+      headers.set('x-initiator', agent ? 'agent' : 'user')
+      if (/"type":"(?:image_url|image)"/u.test(nextSerialized))
+        headers.set('copilot-vision-request', 'true')
+      return meteredFetch(
+        this.upstream,
+        `${token.api}${protocol === 'messages' ? '/v1/messages' : '/chat/completions'}`,
+        {
+          method: 'POST',
+          headers,
+          body: nextSerialized,
+          redirect: 'error',
+          signal,
+        },
+        report,
+        {
+          model: typeof body.model === 'string' ? body.model : 'unknown',
+          purpose: 'request',
+          client: signal,
+          initiator: agent ? 'agent' : 'user',
+          premium: agent ? 0 : (model?.premiumMultiplier ?? null),
+        },
+        this.now,
+      )
+    }
+    let response = await sendNative(payload)
+    if (protocol === 'messages' && response.status === 400) {
+      const unthought = withoutReplayedThinking(
+        payload as unknown as AnthropicMessagesPayload,
+      )
+      if (unthought && /signature/iu.test(await response.clone().text())) {
+        await response.body?.cancel()
+        response = await sendNative(
+          unthought as unknown as Record<string, unknown>,
+        )
+      }
+    }
     if (!response.ok) return this.failure(source.id, token, response)
     if (prepared.usage || !response.body || payload.stream !== true)
       return response
@@ -764,20 +779,43 @@ export class CopilotProvider {
       const response = await send(bridge?.payload ?? payload, initiator)
       if (response.ok || response.status !== 400 || !Array.isArray(input))
         return respond(response, bridge)
-      // Reasoning from before ModelBridge tagged it cannot be told apart from
-      // GPT's own, so earlier turns' reasoning is dropped if GPT rejects it.
+      // Reasoning from another host or earlier model cannot always be
+      // verified on failover; drop earlier turns' reasoning first, and fall
+      // back to dropping all replayed reasoning when a mid-tool-loop turn fails.
+      const isReasoningVerificationError = (text: string) =>
+        /could not be verified|invalid encrypted|encrypted_content/iu.test(text)
       const detail = await response.clone().text()
-      const retry = prepareNativeResponsesInput(
+      if (!isReasoningVerificationError(detail))
+        return this.failure(source.id, token, response)
+      const retryEarlier = prepareNativeResponsesInput(
         input as Array<ResponseInputItem>,
         { dropEarlierReasoning: true },
       )
-      if (!/could not be verified/iu.test(detail) || !retry.changed)
-        return this.failure(source.id, token, response)
+      const firstRetry =
+        retryEarlier.changed ? retryEarlier : (
+          prepareNativeResponsesInput(input as Array<ResponseInputItem>, {
+            dropAllReasoning: true,
+          })
+        )
+      if (!firstRetry.changed) return this.failure(source.id, token, response)
       await response.body?.cancel()
-      const retryPayload = { ...payload, input: retry.input }
+      const retryPayload = { ...payload, input: firstRetry.input }
       const retryBridge = prepareNativeToolSearchRequest(retryPayload)
       const second = await send(retryBridge?.payload ?? retryPayload, initiator)
-      return respond(second, retryBridge)
+      if (second.ok || second.status !== 400 || !retryEarlier.changed)
+        return respond(second, retryBridge)
+      const secondDetail = await second.clone().text()
+      const retryAll = prepareNativeResponsesInput(
+        input as Array<ResponseInputItem>,
+        { dropAllReasoning: true },
+      )
+      if (!isReasoningVerificationError(secondDetail) || !retryAll.changed)
+        return this.failure(source.id, token, second)
+      await second.body?.cancel()
+      const allPayload = { ...payload, input: retryAll.input }
+      const allBridge = prepareNativeToolSearchRequest(allPayload)
+      const third = await send(allBridge?.payload ?? allPayload, initiator)
+      return respond(third, allBridge)
     }
     if (Array.isArray(payload.input))
       payload.input = await this.rehydrateCompactions(

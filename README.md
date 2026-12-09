@@ -7,38 +7,63 @@ The new desktop structure retains the original Copilot API's direct
 authentication, token exchange, forwarding and protocol translations.
 **There is no Copilot SDK integration.**
 
-**Development pre-release: 0.1.17**, the latest ModelBridge release.
+**Development pre-release: 0.1.18**, the latest ModelBridge release.
 
 I download the unsigned Windows downloads from the
-[ModelBridge 0.1.17 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.17):
+[ModelBridge 0.1.18 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.18):
 
-- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.17/ModelBridge.Setup.0.1.17.exe)
-- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.17/ModelBridge.Setup.0.1.17.exe.sha256)
-- [ModelBridge Host portable EXE](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.17/ModelBridgeHost.0.1.17.exe)
-- [ModelBridge Host SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.17/ModelBridgeHost.0.1.17.exe.sha256)
-- [ModelBridge Host standalone Node bundle (ZIP)](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.17/ModelBridgeHost-bundle.0.1.17.zip)
-- [ModelBridge Host standalone bundle SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.17/ModelBridgeHost-bundle.0.1.17.zip.sha256)
+- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.18/ModelBridge.Setup.0.1.18.exe)
+- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.18/ModelBridge.Setup.0.1.18.exe.sha256)
+- [ModelBridge Host portable EXE](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.18/ModelBridgeHost.0.1.18.exe)
+- [ModelBridge Host SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.18/ModelBridgeHost.0.1.18.exe.sha256)
+- [ModelBridge Host standalone Node bundle (ZIP)](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.18/ModelBridgeHost-bundle.0.1.18.zip)
+- [ModelBridge Host standalone bundle SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.18/ModelBridgeHost-bundle.0.1.18.zip.sha256)
 
-I compare `Get-FileHash .\ModelBridge.Setup.0.1.17.exe -Algorithm SHA256`
+I compare `Get-FileHash .\ModelBridge.Setup.0.1.18.exe -Algorithm SHA256`
 with the downloaded checksum before running the installer. Windows may warn
 about an unknown publisher because this development build is not code-signed.
 I use the same installer on the host and client machines (fresh installs default
 to `C:\MB\ModelBridge` and `C:\MB\Data`, customizable in the wizard), run the
-portable `ModelBridgeHost.0.1.17.exe`, or extract
-`ModelBridgeHost-bundle.0.1.17.zip` on a host-only machine. In the extracted
+portable `ModelBridgeHost.0.1.18.exe`, or extract
+`ModelBridgeHost-bundle.0.1.18.zip` on a host-only machine. In the extracted
 folder, I can run `Install-ModelBridgeHost.bat` to install into `C:\MB\Host`
 (or any custom folder) with all data, credentials, logs, and UI profile kept
 portable inside `<host-folder>\data` (nothing stored in `AppData`), run
 `Install-ModelBridgeHost-Prerequisites.bat` to check for Node.js 22+ and the
 Microsoft Dev Tunnels CLI, and start the host with `Start-ModelBridgeHost.cmd`.
-If 0.1.3 or later is installed, I can use **Update to 0.1.17** in the app
+If 0.1.3 or later is installed, I can use **Update to 0.1.18** in the app
 instead of reinstalling.
 
 To build the unsigned Windows development installer locally, I run
 `bun run --cwd apps/modelbridge package:win`. Its output is
-`apps/modelbridge/release/ModelBridge.Setup.0.1.17.exe`. This is a test
+`apps/modelbridge/release/ModelBridge.Setup.0.1.18.exe`. This is a test
 candidate, not a verified production release; installation/upgrade/uninstall
 and the real two-machine acceptance test are still pending.
+
+## What's new in 0.1.18: Reliable multi-host switching, fast failover, and legacy host upgrade cleanup
+
+- **Fast multi-host failover and unhealthy-host cooldown.** When a fallback host
+  is available in the pool, the gateway now uses a 20-second header deadline
+  instead of waiting 5 minutes so Codex, Claude Code, Hermes, VS Code, and
+  other apps fail over before hitting their own client timeouts. Failed or
+  rate-limited hosts enter a 60-second cooldown (cleared immediately on manual
+  refresh, edit, enable, or reorder) so subsequent turns go straight to healthy
+  hosts.
+- **Seamless host switching for existing app configs.** When I uncheck/disable
+  or remove a host in a multi-host setup, apps whose configs still point at
+  that host's UUID automatically route to active enabled hosts serving the same
+  canonical model in priority order instead of failing with HTTP 404.
+- **Auto-refresh on stale remote host UUIDs and cross-host session continuity.**
+  If a remote host rotates its internal source UUID (such as after a fresh
+  reinstall), the gateway auto-refreshes its catalog on HTTP 404 and retries
+  with the updated model ID. Mid-conversation failovers now recover from Claude
+  thinking-signature rejections (`/v1/messages`) and mid-tool-loop Responses
+  encrypted-reasoning rejections (`/v1/responses`) on both host and client.
+- **Cleaner standalone host upgrades from `%APPDATA%\ModelBridgeHost`.**
+  `Install-ModelBridgeHost.bat` now stops any legacy host running from
+  `%APPDATA%\ModelBridgeHost`, skips copying stale `instance.json` /
+  `supervisor.json` lock files into `<install-folder>\data`, and refreshes an
+  existing Start with Windows shortcut automatically.
 
 ## What's new in 0.1.17: Custom `C:\MB` install paths and portable Standalone Host data
 

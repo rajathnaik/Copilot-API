@@ -21,7 +21,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
  */
 export function prepareNativeResponsesInput(
   input: Array<ResponseInputItem>,
-  options: { dropEarlierReasoning?: boolean } = {},
+  options: { dropEarlierReasoning?: boolean; dropAllReasoning?: boolean } = {},
 ): { input: Array<ResponseInputItem>; changed: boolean } {
   const lastUser = lastUserMessageIndex(input)
   let changed = false
@@ -34,6 +34,7 @@ export function prepareNativeResponsesInput(
     if (item.type === 'reasoning') {
       if (
         decodeReasoningSignature(item.encrypted_content)
+        || options.dropAllReasoning
         || (options.dropEarlierReasoning && index < lastUser)
       ) {
         changed = true
@@ -89,7 +90,10 @@ export function withoutReplayedThinking(
   const messages = payload.messages.flatMap((message) => {
     if (message.role !== 'assistant' || typeof message.content === 'string')
       return [message]
-    const content = message.content.filter((block) => block.type !== 'thinking')
+    const content = message.content.filter((block) => {
+      const type: string = block.type
+      return type !== 'thinking' && type !== 'redacted_thinking'
+    })
     if (content.length === message.content.length) return [message]
     changed = true
     return content.length ? [{ ...message, content }] : []

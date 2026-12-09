@@ -8,6 +8,7 @@ import { z } from 'zod'
 import { ResponsesMessagesTranslationError } from '../providers/copilot-compatibility/messages-translation'
 import {
   POOL_SOURCE_ID,
+  canonicalModelId,
   directProtocols,
   protocolSchema,
   modelCapabilities,
@@ -15,6 +16,12 @@ import {
   type Protocol,
   type Source,
 } from '../contracts'
+import type { AnthropicMessagesPayload } from '../providers/copilot-compatibility/anthropic'
+import {
+  prepareNativeResponsesInput,
+  withoutReplayedThinking,
+} from '../providers/copilot-compatibility/cross-model-history'
+import type { ResponseInputItem } from '../providers/copilot-compatibility/responses'
 import {
   AdapterError,
   errorMessage,
@@ -65,6 +72,13 @@ export interface GatewayOptions {
   refreshCooldownMs?: number
   // Interval between SSE keepalive comments on quiet streams. Set <= 0 to disable.
   sseKeepaliveMs?: number
+  // Shorter header deadline used when another fallback host is available.
+  failoverHeaderTimeoutMs?: number
+  // Cooldown applied to a host after a failover-worthy failure so subsequent
+  // turns skip straight to healthy hosts instead of repeating the timeout.
+  unhealthyCooldownMs?: number
+  // Clock override for deterministic tests.
+  now?: () => number
 }
 
 export const clientHeader = 'x-modelbridge-client'
@@ -74,6 +88,31 @@ export const appHeader = 'x-modelbridge-app'
 // compaction first) and applies its own limits upstream, so I give it more
 // room than Copilot gets. A streaming answer is never cut off mid-way.
 const remoteSourceTimeouts = { headers: 300_000, idle: 330_000 }
+const defaultFailoverHeaderTimeoutMs = 20_000
+const defaultUnhealthyCooldownMs = 60_000
+const maxUnhealthyCooldownMs = 300_000
+const default404RefreshCooldownMs = 15_000
+
+function parseRetryAfterMs(
+  header: string | null,
+  currentMs: number,
+): number | null {
+  if (!header) return null
+  const seconds = Number(header.trim())
+  if (Number.isFinite(seconds) && seconds > 0) return Math.round(seconds * 1000)
+  const dateMs = Date.parse(header)
+  if (Number.isFinite(dateMs)) {
+    const delta = dateMs - currentMs
+    if (delta > 0) return delta
+  }
+  return null
+}
+
+function isReasoningVerificationError(text: string): boolean {
+  return /could not be verified|invalid encrypted|encrypted_content/iu.test(
+    text,
+  )
+}
 
 // Names the coding tool behind a request: ModelBridge's own header first
 // (the playground and client gateways set it), then the tool's user agent.
@@ -199,6 +238,46 @@ export function createGateway(
 ) {
   const resolveKey = () => (typeof key === 'function' ? key() : key)
   if (!resolveKey().trim()) throw new Error('A gateway access key is required.')
+  const now = options.now ?? Date.now
+  const failoverHeaderTimeoutMs =
+    options.failoverHeaderTimeoutMs ?? defaultFailoverHeaderTimeoutMs
+  const unhealthyCooldownMs =
+    options.unhealthyCooldownMs ?? defaultUnhealthyCooldownMs
+  const refresh404CooldownMs =
+    options.refreshCooldownMs ?? default404RefreshCooldownMs
+  const unhealthy = new Map<string, { version: number; until: number }>()
+  const last404RefreshAt = new Map<string, number>()
+
+  const isCoolingDown = (sourceId: string, currentMs: number): boolean => {
+    const entry = unhealthy.get(sourceId)
+    if (!entry) return false
+    if (
+      currentMs >= entry.until
+      || sources.sourceVersion(sourceId) !== entry.version
+    ) {
+      unhealthy.delete(sourceId)
+      return false
+    }
+    return true
+  }
+
+  const markUnhealthy = (
+    sourceId: string,
+    currentMs: number,
+    retryAfter: string | null = null,
+  ) => {
+    if (unhealthyCooldownMs <= 0) return
+    const retryMs = parseRetryAfterMs(retryAfter, currentMs)
+    const duration = Math.min(
+      maxUnhealthyCooldownMs,
+      Math.max(unhealthyCooldownMs, retryMs ?? 0),
+    )
+    unhealthy.set(sourceId, {
+      version: sources.sourceVersion(sourceId),
+      until: currentMs + duration,
+    })
+  }
+
   const app = new Hono()
   app.use('*', async (context, next) => {
     const activeKey = resolveKey()
@@ -333,9 +412,23 @@ export function createGateway(
         context.req.header('originator'),
       )
 
-      for (let index = 0; index < attempts.length; index++) {
-        const { source, model, mode } = attempts[index]
-        const hasFallback = isPooled && index + 1 < attempts.length
+      const canFailover = !sharedOnly && (isPooled || attempts.length > 1)
+      const currentMs = now()
+      const orderedAttempts =
+        attempts.length > 1 ?
+          [
+            ...attempts.filter(
+              (attempt) => !isCoolingDown(attempt.source.id, currentMs),
+            ),
+            ...attempts.filter((attempt) =>
+              isCoolingDown(attempt.source.id, currentMs),
+            ),
+          ]
+        : attempts
+
+      for (let index = 0; index < orderedAttempts.length; index++) {
+        const { source, model, mode } = orderedAttempts[index]
+        const hasFallback = canFailover && index + 1 < orderedAttempts.length
         const sourceKey = sources.credentials.get(source.id)
         const report =
           usage
@@ -358,16 +451,25 @@ export function createGateway(
               version: context.req.header('anthropic-version'),
             }
           : undefined
+        const attemptTimeouts =
+          hasFallback ?
+            {
+              headers: failoverHeaderTimeoutMs,
+              idle: remoteSourceTimeouts.idle,
+            }
+          : remoteSourceTimeouts
         let response: Response
+        let errorText: string | null = null
         try {
-          const payload = {
+          let activeModelId = model.id
+          const payload: Record<string, unknown> = {
             ...(mode === 'hub' ?
               protocol === 'messages' ?
                 messagesToResponsesRequest(body, model)
               : chatToResponsesRequest(body, model)
             : protocol === 'responses' ? withoutReplayedReasoningIds(body)
             : body),
-            model: model.id,
+            model: activeModelId,
           }
           if (source.kind === 'copilot')
             // Copilot applies the deadline per upstream request because one
@@ -392,36 +494,112 @@ export function createGateway(
                   report,
                 )
           else {
-            const headersForSource = sourceHeaders(
-              source,
-              upstreamProtocol,
-              sourceKey,
-            )
-            applyAnthropicHeaders(headersForSource, messageHeaders)
-            if (conversation) headersForSource.set('session_id', conversation)
-            if (source.kind === 'remote') {
-              const name = options.clientName?.()
-              if (name)
-                headersForSource.set(clientHeader, cleanClientName(name))
-              headersForSource.set(appHeader, app)
+            const sendRemote = (
+              targetModelId: string,
+              nextPayload: Record<string, unknown>,
+            ) => {
+              const headersForSource = sourceHeaders(
+                source,
+                upstreamProtocol,
+                sourceKey,
+              )
+              applyAnthropicHeaders(headersForSource, messageHeaders)
+              if (conversation) headersForSource.set('session_id', conversation)
+              if (source.kind === 'remote') {
+                const name = options.clientName?.()
+                if (name)
+                  headersForSource.set(clientHeader, cleanClientName(name))
+                headersForSource.set(appHeader, app)
+              }
+              return meteredFetch(
+                withStreamTimeouts(sources.fetcher, attemptTimeouts),
+                `${source.baseUrl}/${endpoints[upstreamProtocol]}`,
+                {
+                  method: 'POST',
+                  headers: headersForSource,
+                  body: JSON.stringify(nextPayload),
+                  redirect: 'error',
+                  signal: context.req.raw.signal,
+                },
+                report,
+                {
+                  model: targetModelId,
+                  purpose: 'request',
+                  client: context.req.raw.signal,
+                },
+              )
             }
-            response = await meteredFetch(
-              withStreamTimeouts(sources.fetcher, remoteSourceTimeouts),
-              `${source.baseUrl}/${endpoints[upstreamProtocol]}`,
-              {
-                method: 'POST',
-                headers: headersForSource,
-                body: JSON.stringify(payload),
-                redirect: 'error',
-                signal: context.req.raw.signal,
-              },
-              report,
-              {
-                model: model.id,
-                purpose: 'request',
-                client: context.req.raw.signal,
-              },
-            )
+            response = await sendRemote(activeModelId, payload)
+            // When a remote host is reinstalled or rotates its internal source
+            // UUID, its cached remote model ID returns 404. Auto-refresh its
+            // catalog once and retry with the updated model ID.
+            if (
+              response.status === 404
+              && source.kind === 'remote'
+              && !context.req.raw.signal.aborted
+              && now() - (last404RefreshAt.get(source.id) ?? -Infinity)
+                >= refresh404CooldownMs
+            ) {
+              last404RefreshAt.set(source.id, now())
+              await sources.refresh(source.id).catch(() => undefined)
+              const refreshed = sources
+                .list()
+                .find((item) => item.id === source.id)
+              const targetCanonical = canonicalModelId(activeModelId)
+              const updatedModel = refreshed?.models.find(
+                (candidate) =>
+                  canonicalModelId(candidate.id) === targetCanonical,
+              )
+              if (updatedModel && updatedModel.id !== activeModelId) {
+                await response.body?.cancel()
+                activeModelId = updatedModel.id
+                payload.model = activeModelId
+                response = await sendRemote(activeModelId, payload)
+              }
+            }
+            // Cross-host failover can send thinking signatures or encrypted
+            // reasoning created by another host; retry once without them so
+            // mid-conversation failovers succeed even against older hosts.
+            if (
+              response.status === 400
+              && source.kind === 'remote'
+              && !context.req.raw.signal.aborted
+            ) {
+              errorText = (await readBoundedText(response, 64 * 1024))
+                .split(sourceKey)
+                .join('[redacted]')
+              if (
+                upstreamProtocol === 'messages'
+                && /signature/iu.test(errorText)
+              ) {
+                const unthought = withoutReplayedThinking(
+                  payload as unknown as AnthropicMessagesPayload,
+                )
+                if (unthought) {
+                  errorText = null
+                  response = await sendRemote(
+                    activeModelId,
+                    unthought as unknown as Record<string, unknown>,
+                  )
+                }
+              } else if (
+                upstreamProtocol === 'responses'
+                && Array.isArray(payload.input)
+                && isReasoningVerificationError(errorText)
+              ) {
+                const retry = prepareNativeResponsesInput(
+                  payload.input as Array<ResponseInputItem>,
+                  { dropAllReasoning: true },
+                )
+                if (retry.changed) {
+                  errorText = null
+                  response = await sendRemote(activeModelId, {
+                    ...payload,
+                    input: retry.input,
+                  })
+                }
+              }
+            }
           }
         } catch (error) {
           if (
@@ -435,6 +613,8 @@ export function createGateway(
               400,
               'The Copilot request has invalid fields. Check its input, tools and output limits.',
             )
+          if (canFailover && !context.req.raw.signal.aborted)
+            markUnhealthy(source.id, now())
           if (hasFallback && !context.req.raw.signal.aborted) {
             console.warn(
               `[ModelBridge] Pool failover from ${source.label} (${classifyNetworkFailure(error).reason}) to next host.`,
@@ -447,8 +627,8 @@ export function createGateway(
           return fail(
             protocol,
             502,
-            isPooled ?
-              `All ${attempts.length} enabled hosts in the pool failed. Last error from ${source.label}: ${classifyNetworkFailure(error).reason}.`
+            canFailover ?
+              `All ${orderedAttempts.length} enabled hosts in the pool failed. Last error from ${source.label}: ${classifyNetworkFailure(error).reason}.`
             : `The selected source could not be reached: ${classifyNetworkFailure(error).reason}. No fallback source was used.`,
           )
         }
@@ -458,9 +638,17 @@ export function createGateway(
           if (value) headers.set(name, value)
         }
         if (!response.ok) {
-          const text = (await readBoundedText(response, 64 * 1024))
-            .split(sourceKey)
-            .join('[redacted]')
+          const text =
+            errorText
+            ?? (await readBoundedText(response, 64 * 1024))
+              .split(sourceKey)
+              .join('[redacted]')
+          if (
+            canFailover
+            && isPoolFailoverStatus(response.status)
+            && !context.req.raw.signal.aborted
+          )
+            markUnhealthy(source.id, now(), response.headers.get('retry-after'))
           if (
             hasFallback
             && isPoolFailoverStatus(response.status)
@@ -480,7 +668,9 @@ export function createGateway(
               )
             : new Response(text, { status: response.status, headers })
         }
-        if (isPooled) headers.set('x-modelbridge-source', source.label)
+        unhealthy.delete(source.id)
+        if (canFailover || !requestedModel.startsWith(`${source.id}/`))
+          headers.set('x-modelbridge-source', source.label)
         const keepaliveMs = options.sseKeepaliveMs ?? defaultSseKeepaliveMs
         const streaming =
           !!response.body

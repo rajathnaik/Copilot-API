@@ -1,7 +1,7 @@
 import os from 'node:os'
 import path from 'node:path'
 
-export const hostVersion = '0.1.17'
+export const hostVersion = '0.1.18'
 export const launcherScriptEnvVar = 'MODELBRIDGE_HOST_LAUNCHER_SCRIPT'
 export const defaultWindowsInstallRoot = 'C:\\MB\\Host'
 

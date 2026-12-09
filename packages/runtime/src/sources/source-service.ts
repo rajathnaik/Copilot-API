@@ -115,11 +115,25 @@ export async function readBoundedText(
   }
 }
 
+const leadingUuidPrefix =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\//iu
+
 export class SourceService {
   private sources: Source[]
+  private changeSeq = 0
+  private readonly sourceVersions = new Map<string, number>()
   private readonly lastRefreshedAt = new Map<string, number>()
   private readonly refreshing = new Map<string, Promise<void>>()
   readonly copilot: CopilotProvider
+
+  private markChanged(ids: string[]) {
+    const next = ++this.changeSeq
+    for (const id of ids) this.sourceVersions.set(id, next)
+  }
+
+  sourceVersion(id: string): number {
+    return this.sourceVersions.get(id) ?? 0
+  }
 
   constructor(
     initial: Source[],
@@ -220,6 +234,7 @@ export class SourceService {
     )
     this.persist(next)
     this.sources = next
+    this.markChanged([parsed.sourceId])
   }
 
   // Reorders sources according to `orderedIds`. When `orderedIds` is a subset
@@ -239,6 +254,7 @@ export class SourceService {
     )
     this.persist(next)
     this.sources = next
+    this.markChanged(ids)
   }
 
   private availableModels(source: Source, sharedOnly: boolean) {
@@ -366,6 +382,19 @@ export class SourceService {
       )
         return [match]
     }
+    // When a host is disabled or removed in a multi-host setup, apps whose
+    // saved config still references that host's UUID fall back to active
+    // enabled hosts serving the same canonical model in priority order.
+    if (!sharedOnly && leadingUuidPrefix.test(id)) {
+      const prefix = id.slice(0, id.indexOf('/'))
+      const existing = this.sources.find((source) => source.id === prefix)
+      if (!existing || !isSourceEnabled(existing)) {
+        const fallback = this.resolvePoolRoutes(
+          canonicalModelId(id.slice(prefix.length + 1)),
+        )
+        if (fallback.length) return fallback
+      }
+    }
     return []
   }
 
@@ -445,6 +474,7 @@ export class SourceService {
     if (existing) {
       const updated = await this.replace({ ...existing, models }, input.apiKey)
       this.lastRefreshedAt.set(updated.id, Date.now())
+      this.markChanged([updated.id])
       return updated
     }
     const source: Source = {
@@ -465,6 +495,7 @@ export class SourceService {
     }
     this.sources = next
     this.lastRefreshedAt.set(source.id, Date.now())
+    this.markChanged([source.id])
     return structuredClone(source)
   }
 
@@ -511,6 +542,7 @@ export class SourceService {
       input.apiKey,
     )
     this.lastRefreshedAt.set(updated.id, Date.now())
+    this.markChanged([updated.id])
     return updated
   }
 
@@ -776,6 +808,7 @@ export class SourceService {
       this.persist(next)
       this.sources = next
       this.lastRefreshedAt.set(id, Date.now())
+      this.markChanged([id])
     })().finally(() => {
       if (this.refreshing.get(id) === task) this.refreshing.delete(id)
     })
