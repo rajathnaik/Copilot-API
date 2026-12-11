@@ -1,14 +1,18 @@
-import { createHash } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { createHash } from 'node:crypto'
 import { inflateRawSync } from 'node:zlib'
-import { z } from 'zod'
+import {
+  compareVersions,
+  fetchChecksum,
+  fetchReleaseList,
+  releasesUrl,
+  selectRelease,
+  type UpdateFetch,
+} from '@modelbridge/runtime/host'
 import { isCompiledExecutable, launcherScriptEnvVar } from './startup'
 
-const releaseRepository = 'rajathnaik/Copilot-API'
-export const hostReleasesUrl = `https://api.github.com/repos/${releaseRepository}/releases?per_page=30`
-const releaseRoot = `https://github.com/${releaseRepository}/releases`
-const tagPrefix = 'modelbridge-v'
+export const hostReleasesUrl = releasesUrl
 const maxBundleBytes = 32 * 1024 * 1024
 
 export const allowedBundleFiles = new Set([
@@ -49,121 +53,31 @@ export interface HostUpdateState {
   bundleDir: string | null
 }
 
-export type UpdateFetch = (url: string, init?: RequestInit) => Promise<Response>
-
-const releasesSchema = z.array(
-  z.object({
-    tag_name: z.string(),
-    draft: z.boolean(),
-    prerelease: z.boolean(),
-    published_at: z.string().nullable(),
-    html_url: z.string().url(),
-    assets: z.array(
-      z.object({
-        name: z.string(),
-        browser_download_url: z.string().url(),
-        size: z.number(),
-      }),
-    ),
-  }),
-)
-
-const versionPattern =
-  /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/u
-
-/** Semantic version comparison, including pre-release identifiers. */
-export function compareVersions(left: string, right: string): number {
-  const a = versionPattern.exec(left)
-  const b = versionPattern.exec(right)
-  if (!a || !b) throw new Error(`Cannot compare versions ${left} and ${right}.`)
-  for (let index = 1; index <= 3; index++) {
-    const difference = Number(a[index]) - Number(b[index])
-    if (difference) return Math.sign(difference)
-  }
-  if (!a[4] || !b[4])
-    return (
-      a[4] ? -1
-      : b[4] ? 1
-      : 0
-    )
-  const x = a[4].split('.')
-  const y = b[4].split('.')
-  for (let index = 0; index < Math.max(x.length, y.length); index++) {
-    if (x[index] === undefined) return -1
-    if (y[index] === undefined) return 1
-    const numeric = /^\d+$/u
-    const xn = numeric.test(x[index])
-    const yn = numeric.test(y[index])
-    if (xn && yn) {
-      const difference = Number(x[index]) - Number(y[index])
-      if (difference) return Math.sign(difference)
-    } else if (xn !== yn) return xn ? -1 : 1
-    else if (x[index] !== y[index]) return x[index] < y[index] ? -1 : 1
-  }
-  return 0
-}
+export { compareVersions, type UpdateFetch }
 
 /** Selects the newest published host bundle release above `current`. */
 export function selectHostUpdate(
   releases: unknown,
   current: string,
 ): HostAvailableUpdate | null {
-  const allowPrerelease = current.includes('-')
-  let best: HostAvailableUpdate | null = null
-  for (const release of releasesSchema.parse(releases)) {
-    const tag = release.tag_name
-    if (release.draft || !tag.startsWith(tagPrefix)) continue
-    if (release.prerelease && !allowPrerelease) continue
-    const version = tag.slice(tagPrefix.length)
-    if (!versionPattern.test(version)) continue
-    if (compareVersions(version, current) <= 0) continue
-    if (best && compareVersions(version, best.version) <= 0) continue
-    const pageUrl = `${releaseRoot}/tag/${tag}`
-    if (release.html_url !== pageUrl) continue
-    const assetUrl = (file: string) => `${releaseRoot}/download/${tag}/${file}`
-    const findAsset = (file: string) =>
-      release.assets.find(
-        (asset) =>
-          asset.name === file
-          && asset.browser_download_url === assetUrl(file)
-          && asset.size > 0,
-      )
-    const bundleName = `ModelBridgeHost-bundle.${version}.zip`
-    const bundle = findAsset(bundleName)
-    const checksum = findAsset(`${bundleName}.sha256`)
-    if (!bundle || !checksum) continue
-    best = {
-      version,
-      tag,
-      prerelease: release.prerelease,
-      publishedAt: release.published_at,
-      pageUrl,
-      bundleUrl: bundle.browser_download_url,
-      checksumUrl: checksum.browser_download_url,
-      size: bundle.size,
-    }
-  }
-  return best
+  const release = selectRelease(releases, current, {
+    assetName: (version) => `ModelBridgeHost-bundle.${version}.zip`,
+    // A stable host stays on stable releases; a pre-release host follows both.
+    prereleases: current.includes('-'),
+  })
+  if (!release) return null
+  const { assetUrl, ...rest } = release
+  return { ...rest, bundleUrl: assetUrl }
 }
 
 export async function findHostUpdate(
   fetcher: UpdateFetch,
   current: string,
 ): Promise<HostAvailableUpdate | null> {
-  const response = await fetcher(hostReleasesUrl, {
-    headers: {
-      accept: 'application/vnd.github+json',
-      'user-agent': `ModelBridgeHost/${current}`,
-    },
-    signal: AbortSignal.timeout(20_000),
-  })
-  if (response.status === 403 || response.status === 429)
-    throw new Error(
-      'GitHub is limiting update checks right now. Try again in an hour.',
-    )
-  if (!response.ok)
-    throw new Error(`GitHub returned ${response.status} for the release list.`)
-  return selectHostUpdate(await response.json(), current)
+  return selectHostUpdate(
+    await fetchReleaseList(fetcher, `ModelBridgeHost/${current}`),
+    current,
+  )
 }
 
 /**
@@ -341,17 +255,7 @@ export async function downloadAndVerifyBundleZip(
   update: HostAvailableUpdate,
   onProgress: (fraction: number) => void,
 ): Promise<Buffer> {
-  const checksumResponse = await fetcher(update.checksumUrl, {
-    signal: AbortSignal.timeout(30_000),
-  })
-  if (!checksumResponse.ok)
-    throw new Error(
-      `The release checksum could not be downloaded (${checksumResponse.status}).`,
-    )
-  const expected = /^([a-f0-9]{64})\b/iu
-    .exec((await checksumResponse.text()).trim())?.[1]
-    ?.toLowerCase()
-  if (!expected) throw new Error('The release checksum file is not valid.')
+  const expected = await fetchChecksum(fetcher, update.checksumUrl)
   if (update.size <= 0 || update.size > maxBundleBytes)
     throw new Error('The release bundle has an unexpected size.')
 
