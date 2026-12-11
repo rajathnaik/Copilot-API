@@ -11,16 +11,18 @@
 - `apps/modelbridge/` owns Electron, IPC, profile composition, UI,
   tray and external CLI processes. Its new app ID is
   `com.rajathnaik.modelbridge`. Install and data folders are chosen in the
-  installer (defaults `%LOCALAPPDATA%\Programs\ModelBridge` and
-  `%APPDATA%\ModelBridge`). The data folder is recorded in
+  installer (defaults `C:\MB\ModelBridge` and `C:\MB\Data`; an existing
+  `%APPDATA%\ModelBridge` profile is kept in place). Development runs use
+  `%APPDATA%\ModelBridge`. The data folder is recorded in
   `HKCU\Software\ModelBridge\DataDir` and in `data-location.txt` beside the
   exe; the packaged app reads only the file at startup, and `--user-data-dir`
   overrides both.
 - `apps/modelbridge-host/` owns the compact, single-purpose Windows background
   host (`ModelBridgeHost.exe`) that shares a GitHub Copilot subscription over
   Microsoft Dev Tunnels with Bearer API key authentication and no Electron or
-  client/app configuration. It uses an isolated data folder
-  (`%APPDATA%\ModelBridgeHost`) and default gateway port `4323`, and shares
+  client/app configuration. It installs to `C:\MB\Host` by default and keeps
+  portable data in `<host-folder>\data` (legacy `%APPDATA%\ModelBridgeHost`
+  data is migrated), uses default gateway port `4323`, and shares
   host runtime helpers (`diagnostics`, `devtunnel-process`, `tunnel-watchdog`)
   via `@modelbridge/runtime/host`.
 - `packages/runtime/` owns source/model contracts, routing, authenticated
