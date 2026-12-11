@@ -277,7 +277,8 @@ machine name, not a separate authenticated per-client credential.
   required model instructions, preserves explicit tool/context capabilities
   across remote hops, supports ETag refresh, and enforces Codex's 1 MiB limit.
 - Independently selected sources and models for sharing through a separate
-  authenticated listener on `127.0.0.1:4322`.
+  authenticated listener on `127.0.0.1:4322` (a free port when 4322 is busy;
+  the log then notes that the tunnel URL changed).
 - Credentials (access keys and the Copilot sign-in token) are stored
   **unencrypted** in `<data folder>\credentials.json`, protected only
   by your Windows user account. This is a deliberate simplification for a

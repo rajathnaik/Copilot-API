@@ -49,6 +49,13 @@ I record notable ModelBridge changes here, newest first. The
   fit; the key is checked before the body is read. An oversized request now
   gets an error in the app's own format that says how to recover, instead of
   a plain-text "Payload Too Large". The host and client both need this build.
+- **Sharing survives a busy port.** If another program holds the desktop's
+  sharing port 4322 (or a Windows reserved port range covers it), sharing now
+  starts on a free port instead of failing, and the log says the tunnel URL
+  changed so I know to update my clients. The Standalone Host already moved to
+  a free port, but it did so on any error and without saying so; now it moves
+  only when the port is busy or reserved, and logs it. The local gateway on
+  4321 still fails loudly, because my apps are configured with that port.
 
 ## 0.1.18: Reliable multi-host switching, fast failover, and legacy host upgrade cleanup
 

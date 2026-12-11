@@ -78,7 +78,11 @@ import {
   type VsCodeInstallation,
 } from './vscode-discovery'
 import { verifyClaudeCredential } from './claude-credential'
-import { createDiagnosticsLog, describeError } from './diagnostics'
+import {
+  createDiagnosticsLog,
+  describeError,
+  listenGateway,
+} from '@modelbridge/runtime/host'
 import {
   copyProfile,
   pointerFile,
@@ -203,17 +207,12 @@ async function closeServer(
     )
 }
 
-async function listen(gateway: ReturnType<typeof createGateway>, port: number) {
-  return new Promise<{ server: ReturnType<typeof serve>; port: number }>(
-    (resolve, reject) => {
-      const server = serve(
-        { fetch: gateway.fetch, hostname: '127.0.0.1', port },
-        (address) => resolve({ server, port: address.port }),
-      )
-      if ('requestTimeout' in server) server.requestTimeout = 0
-      server.once('error', reject)
-    },
-  )
+async function listen(
+  gateway: ReturnType<typeof createGateway>,
+  port: number,
+  fallback = false,
+) {
+  return listenGateway(gateway.fetch, port, { fallback })
 }
 
 async function initialize(): Promise<void> {
@@ -380,7 +379,13 @@ async function initialize(): Promise<void> {
       const remote = await listen(
         createGateway(sources, state.vault.get('remote-access'), true, usage),
         4322,
+        true,
       )
+      if (remote.fellBack)
+        log(
+          'sharing port unavailable',
+          `port 4322 is in use; using ${remote.port}, so the tunnel URL changes and clients need the new one`,
+        )
       remoteServer = remote.server
       remotePort = remote.port
     }

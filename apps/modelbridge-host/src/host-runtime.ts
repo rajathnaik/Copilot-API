@@ -12,6 +12,7 @@ import { DevTunnels } from '@modelbridge/runtime/dev-tunnels'
 import {
   createDiagnosticsLog,
   describeError,
+  listenGateway as listenOnPort,
   TunnelProcess,
   TunnelWatchdog,
   type DiagnosticsLog,
@@ -156,23 +157,17 @@ async function closeHttpServer(
 async function listenGateway(
   gateway: ReturnType<typeof createGateway>,
   preferredPort: number,
-): Promise<{ server: ReturnType<typeof serve>; port: number }> {
-  const bind = (port: number) =>
-    new Promise<{ server: ReturnType<typeof serve>; port: number }>(
-      (resolve, reject) => {
-        const server = serve(
-          { fetch: gateway.fetch, hostname: '127.0.0.1', port },
-          (address) => resolve({ server, port: address.port }),
-        )
-        if ('requestTimeout' in server) server.requestTimeout = 0
-        server.once('error', reject)
-      },
+  log: (event: string, detail?: string) => void,
+) {
+  const listening = await listenOnPort(gateway.fetch, preferredPort, {
+    fallback: true,
+  })
+  if (listening.fellBack)
+    log(
+      'sharing port unavailable',
+      `port ${preferredPort} is in use; using ${listening.port}, so the tunnel URL changes and clients need the new one`,
     )
-  try {
-    return await bind(preferredPort)
-  } catch {
-    return await bind(0)
-  }
+  return listening
 }
 
 export class HostRuntime {
@@ -576,7 +571,11 @@ export class HostRuntime {
         true,
         this.usage ?? undefined,
       )
-      const listening = await listenGateway(gateway, this.state.get().port)
+      const listening = await listenGateway(
+        gateway,
+        this.state.get().port,
+        (event, detail) => this.log(event, detail),
+      )
       this.gatewayServer = listening.server
       this.gatewayPort = listening.port
       this.log('gateway listening', `127.0.0.1:${listening.port}`)
@@ -639,7 +638,11 @@ export class HostRuntime {
         true,
         this.usage ?? undefined,
       )
-      const listening = await listenGateway(gateway, this.state.get().port)
+      const listening = await listenGateway(
+        gateway,
+        this.state.get().port,
+        (event, detail) => this.log(event, detail),
+      )
       this.gatewayServer = listening.server
       this.gatewayPort = listening.port
     }
