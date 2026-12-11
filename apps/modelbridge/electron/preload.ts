@@ -94,6 +94,8 @@ const api: ModelBridgeAPI = {
     ipcRenderer.invoke('modelbridge:app-config-restore', app),
   applyAppConfig: (id) =>
     ipcRenderer.invoke('modelbridge:app-config-apply', id),
+  updateModelPicker: (input) =>
+    ipcRenderer.invoke('modelbridge:model-picker', input),
   checkForUpdate: () => ipcRenderer.invoke('modelbridge:update-check'),
   installUpdate: () => ipcRenderer.invoke('modelbridge:update-install'),
   openRelease: () => ipcRenderer.invoke('modelbridge:open-release'),

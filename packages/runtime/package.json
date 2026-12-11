@@ -12,6 +12,7 @@
     "./copilot": "./src/providers/copilot.ts",
     "./codex": "./src/harnesses/codex-configurations.ts",
     "./apps": "./src/harnesses/app-configurations.ts",
+    "./picker": "./src/sources/model-picker.ts",
     "./usage": "./src/usage/usage-ledger.ts",
     "./limits": "./src/usage/premium-limits.ts"
   },

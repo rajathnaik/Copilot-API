@@ -300,6 +300,10 @@ export function createGateway(
   app.get('/health', (context) =>
     context.json({ product: 'ModelBridge', status: 'ready' }),
   )
+  // The local gateway lists the curated model picker; ?all=1 lists every
+  // model. Shared gateways always serve the host's full shared list.
+  const listed = (all: boolean) =>
+    sharedOnly || all ? sources.models(sharedOnly) : sources.pickerModels()
   app.get('/v1/models', async (context) => {
     if (
       context.req.header(refreshHeader) === '1'
@@ -308,7 +312,7 @@ export function createGateway(
       await sources.refreshIfStale(sharedOnly, options.refreshCooldownMs)
     return context.json({
       object: 'list',
-      data: sources.models(sharedOnly).map((model) => ({
+      data: listed(context.req.query('all') === '1').map((model) => ({
         id: model.id,
         name: model.name,
         object: 'model',
@@ -318,6 +322,9 @@ export function createGateway(
           ...(model.premiumMultiplier !== undefined && {
             premiumMultiplier: model.premiumMultiplier,
           }),
+          ...(model.pickerEnabled !== undefined && {
+            pickerEnabled: model.pickerEnabled,
+          }),
           source: model.sourceLabel,
           ...modelCapabilities(model),
         },
@@ -325,7 +332,7 @@ export function createGateway(
     })
   })
   app.get('/v1/codex/models', (context) => {
-    const catalog = createCodexCatalog(sources.models(sharedOnly))
+    const catalog = createCodexCatalog(listed(context.req.query('all') === '1'))
     if (!catalog.models.length)
       return context.json(
         {

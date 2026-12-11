@@ -55,7 +55,7 @@ export function AppsPanel({
 }) {
   const [appId, setAppId] = useState(apps[0].id)
   const info = apps.find((item) => item.id === appId) ?? apps[0]
-  const baseModels = status.models.filter((model) =>
+  const baseModels = status.appModels.filter((model) =>
     info.id === 'vscode' ?
       model.protocols.length > 0
     : model.protocols.includes(info.protocol),
@@ -101,7 +101,7 @@ export function AppsPanel({
       <ConnectionDetails info={info} base={base} models={models} />
       {info.id === 'codex' ?
         <div className="app-card">
-          <CodexPanel key={settingsRevision} models={status.models} />
+          <CodexPanel key={settingsRevision} models={status.appModels} />
         </div>
       : info.automatic ?
         <HarnessSetup

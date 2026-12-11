@@ -50,6 +50,7 @@ export const channels = [
   'modelbridge:app-config-preview',
   'modelbridge:app-config-restore',
   'modelbridge:app-config-apply',
+  'modelbridge:model-picker',
   'modelbridge:update-check',
   'modelbridge:update-install',
   'modelbridge:open-release',

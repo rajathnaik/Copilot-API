@@ -69,6 +69,8 @@ export const modelSchema = z
     nativeProtocols: z.array(protocolSchema).min(1).max(3).optional(),
     // Copilot premium-request multiplier; kept out of advertised capabilities.
     premiumMultiplier: z.number().nonnegative().max(1000).optional(),
+    // Copilot's own "show in the model picker" flag (model_picker_enabled).
+    pickerEnabled: z.boolean().optional(),
   })
   .strict()
 export type Model = z.infer<typeof modelSchema>
@@ -208,7 +210,58 @@ export interface AvailableModel extends ModelCapabilities {
   premiumMultiplier?: number
   // Enabled source IDs backing a pooled model, in priority order.
   poolSourceIds?: string[]
+  // Copilot's default picker flag, carried through hosts and the pool.
+  pickerEnabled?: boolean
+  // Set by the model picker: false lists only the compact (256k) entry for
+  // large-context models, true also lists the full-context entry.
+  contextVariants?: boolean
+  // Model picker's default reasoning effort for this model.
+  defaultEffort?: ReasoningEffort
+  // The model picker pinned this model to one host instead of the pool.
+  pinned?: boolean
 }
+
+export const modelPickerEntrySchema = z
+  .object({
+    visible: z.boolean().optional(),
+    extendedContext: z.boolean().optional(),
+    effort: reasoningEffortSchema.optional(),
+    pinnedSourceId: z.string().uuid().optional(),
+  })
+  .strict()
+export type ModelPickerEntry = z.infer<typeof modelPickerEntrySchema>
+// Client-side model picker, keyed by canonical model ID. Models without an
+// entry follow Copilot's picker flag; `seen` marks which models are not new.
+export const modelPickerSchema = z
+  .object({
+    models: z.record(z.string().min(1).max(512), modelPickerEntrySchema),
+    seen: z.array(z.string().min(1).max(512)).max(5000).optional(),
+  })
+  .strict()
+export type ModelPickerSettings = z.infer<typeof modelPickerSchema>
+export const defaultModelPicker: ModelPickerSettings = { models: {} }
+// A null field clears that override; a null model resets it to defaults.
+export const modelPickerInputSchema = z
+  .object({
+    reset: z.boolean().optional(),
+    changes: z
+      .record(
+        z.string().min(1).max(512),
+        z
+          .object({
+            visible: z.boolean().nullable(),
+            extendedContext: z.boolean().nullable(),
+            effort: reasoningEffortSchema.nullable(),
+            pinnedSourceId: z.string().uuid().nullable(),
+          })
+          .partial()
+          .strict()
+          .nullable(),
+      )
+      .optional(),
+  })
+  .strict()
+export type ModelPickerInput = z.infer<typeof modelPickerInputSchema>
 
 // Prefers the model's native upstream protocol so multi-API clients like
 // VS Code avoid unnecessary gateway translation.
@@ -300,6 +353,7 @@ export const stateSchema = z
     clientName: z.string().trim().min(1).max(64).optional(),
     premiumLimits: premiumLimitsSchema.optional(),
     tunnelHealth: tunnelHealthSettingsSchema.optional(),
+    modelPicker: modelPickerSchema.optional(),
     sources: z.array(sourceSchema),
   })
   .strict()

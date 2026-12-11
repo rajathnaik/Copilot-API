@@ -29,6 +29,12 @@
 - Source-qualified model IDs are explicit routes, not aliases that may fall
   back to another account/provider. Local and shared listeners use separate
   keys; only explicitly shared sources may be exposed remotely.
+- App-facing model lists (local `/v1/models`, Codex catalog, app integrations)
+  come from `SourceService.pickerModels()`, which collapses each canonical
+  model to one entry (pool unless pinned) and applies the persisted
+  `state.modelPicker` overrides. The curation logic lives in
+  `packages/runtime/src/sources/model-picker.ts`. Shared gateways and
+  `?all=1` return the full list. Hidden and `-1m` IDs must stay routable.
 - Preserve Git history, published releases and unrelated user data. Replacement
   of the old local products is approved only after the unified installer is
   ready; use their exact uninstallers, not broad directory deletion.

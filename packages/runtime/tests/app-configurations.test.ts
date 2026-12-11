@@ -210,9 +210,14 @@ test('Hermes YAML keeps comments, replaces the model block and restores it', asy
     discover_models: false,
     extra_headers: { 'x-modelbridge-app': 'hermes' },
   })
-  expect(
-    (config.providers.modelbridge as { models: string[] }).models,
-  ).not.toContain('host/gpt-responses-only')
+  const hermesModels = (
+    config.providers.modelbridge as {
+      models: Record<string, { context_length?: number }>
+    }
+  ).models
+  expect(Object.keys(hermesModels)).not.toContain('host/gpt-responses-only')
+  expect(hermesModels['host/claude-opus-4.6']).toBeDefined()
+  expect(configurations.status('hermes', models).catalogStale).toBe(false)
   expect(() =>
     configurations.preview('hermes', {
       modelId: 'host/gpt-responses-only',

@@ -38,6 +38,11 @@ export function resolveCodexCatalogModel(
 }
 
 export function codexDefaultReasoning(model: AvailableModel) {
+  if (
+    model.defaultEffort
+    && model.reasoningEfforts?.includes(model.defaultEffort)
+  )
+    return model.defaultEffort
   return model.reasoningEfforts?.includes('medium') ?
       'medium'
     : (model.reasoningEfforts?.[0] ?? 'none')
@@ -58,7 +63,8 @@ function codexModel(
     : undefined
   return {
     slug: model.id,
-    display_name: `${model.name} / ${model.sourceLabel}`,
+    display_name:
+      model.pinned ? `${model.name} (${model.sourceLabel})` : model.name,
     description:
       model.sourceId === POOL_SOURCE_ID ?
         'ModelBridge host pool (priority order with automatic failover).'

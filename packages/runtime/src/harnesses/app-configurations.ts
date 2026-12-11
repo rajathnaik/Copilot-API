@@ -171,6 +171,8 @@ export interface AppConfigurationStatus {
   pathsStale?: boolean
   canRestore: boolean
   model: string | null
+  // The model ModelBridge set as the app's default when it was applied.
+  appliedModel?: string | null
   appliedAt: string | null
   error: string | null
 }
@@ -466,6 +468,7 @@ const catalogIdsFromList = (list: unknown): string[] =>
       : isRecord(item) && typeof item.id === 'string' ? [item.id]
       : [],
     )
+  : isRecord(list) ? Object.keys(list)
   : []
 
 function deepseekDefinition(profile: DeepSeekProfile): Definition {
@@ -641,7 +644,14 @@ const definitions: Record<ConfigurableApp, Definition> = {
           transport: 'chat_completions',
           default_model: model.id,
           discover_models: false,
-          models: expandedForApp('hermes', models).map((item) => item.id),
+          // Hermes accepts a model map with per-model context limits, which it
+          // uses for compression instead of probing each model.
+          models: Object.fromEntries(
+            expandedForApp('hermes', models).map((item) => [
+              item.id,
+              item.contextWindow ? { context_length: item.contextWindow } : {},
+            ]),
+          ),
           extra_headers: { [APP_HEADER]: 'hermes' },
         },
       },
@@ -659,7 +669,7 @@ const definitions: Record<ConfigurableApp, Definition> = {
     catalogModels: (value) =>
       catalogIdsFromList(get(value, ['providers', PROVIDER, 'models'])),
     changes: [
-      'providers.modelbridge adds ModelBridge as a Chat Completions provider at the local gateway, listing every available model.',
+      'providers.modelbridge adds ModelBridge as a Chat Completions provider at the local gateway, listing the models chosen in the ModelBridge model picker with their context lengths.',
       'Its api_key is this machine’s local key, which only works on 127.0.0.1. Your remote host key is never written.',
       'model is replaced so Hermes defaults to custom:modelbridge and the chosen model. Restore puts your previous model block back.',
       'Other settings and ~/.hermes/.env stay untouched. Start a new Hermes session to apply.',
@@ -1054,6 +1064,7 @@ export class AppConfigurations {
       configPath,
       exists: text !== null,
       canRestore: !!saved,
+      appliedModel: saved?.applied?.model ?? null,
       appliedAt: saved?.applied?.at ?? null,
       pathsStale:
         (app === 'claude-code'

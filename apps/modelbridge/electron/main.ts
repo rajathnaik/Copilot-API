@@ -34,8 +34,13 @@ import {
   roleSchema,
   stateSchema,
   defaultTunnelHealthSettings,
+  modelPickerInputSchema,
   tunnelHealthSettingsSchema,
 } from '@modelbridge/runtime/contracts'
+import {
+  equivalentPickerModel,
+  updatePicker,
+} from '@modelbridge/runtime/picker'
 import type { CopilotLogin } from '@modelbridge/runtime/copilot'
 import { CodexConfigurations } from '@modelbridge/runtime/codex'
 import {
@@ -215,9 +220,32 @@ async function initialize(): Promise<void> {
       'archived encrypted profile from an earlier build; sign in again',
       state.archivedLegacyProfile,
     )
-  const sources = new SourceService(state.value.sources, state.vault, (next) =>
-    state.save({ ...state.value, sources: next }),
+  // Keeps already-configured apps on the curated model list after picker or
+  // host changes; set up later once the app integrations exist.
+  let syncApps: (() => Promise<void>) | null = null
+  let appSyncTimer: NodeJS.Timeout | null = null
+  const scheduleAppSync = () => {
+    if (appSyncTimer) clearTimeout(appSyncTimer)
+    appSyncTimer = setTimeout(() => {
+      appSyncTimer = null
+      void syncApps?.().catch((error: unknown) => {
+        log('app model sync failed', describeError(error))
+      })
+    }, 1_500)
+    appSyncTimer.unref()
+  }
+  const sources = new SourceService(
+    state.value.sources,
+    state.vault,
+    (next) => {
+      state.save({ ...state.value, sources: next })
+      scheduleAppSync()
+    },
   )
+  sources.usePicker(state.value.modelPicker, (next) => {
+    state.save({ ...state.value, modelPicker: next })
+    scheduleAppSync()
+  })
   const usage = await UsageLedger.open(
     path.join(app.getPath('userData'), 'usage'),
   )
@@ -315,13 +343,13 @@ async function initialize(): Promise<void> {
     {
       helper,
       verify: verifyClaude,
-      models: () => sources.models(),
+      models: () => sources.pickerModels(),
       origin: () => `http://127.0.0.1:${local.port}`,
     },
     {
       configPath: () => vscodeInstallation?.configPath ?? null,
       verify: verifyVsCode,
-      models: () => sources.models(),
+      models: () => sources.pickerModels(),
       origin: () => `http://127.0.0.1:${local.port}`,
     },
   )
@@ -506,6 +534,9 @@ async function initialize(): Promise<void> {
     sources: sources.list(),
     sourceHealth: Object.fromEntries(sourceHealth),
     models: sources.models(),
+    appModels: sources.pickerModels(),
+    picker: sources.pickerSettings(),
+    pickerCandidates: sources.pickerCandidates(),
     sharing: transport.running,
     remoteUrl: transport.running ? remoteUrl : null,
     transportError: transport.error,
@@ -609,7 +640,7 @@ async function initialize(): Promise<void> {
     )
     return snapshot()
   })
-  handle('modelbridge:codex-status', () => codex.status(sources.models()))
+  handle('modelbridge:codex-status', () => codex.status(sources.pickerModels()))
   handle('modelbridge:claude-discover', async () => {
     const found = await discoverClaude()
     if (
@@ -738,14 +769,14 @@ async function initialize(): Promise<void> {
     return codex.preview(
       value.label,
       value.modelId,
-      sources.models(),
+      sources.pickerModels(),
       snapshot().localUrl,
     )
   })
   handle('modelbridge:codex-revision', (input) =>
     codex.previewRevision(
       z.string().uuid().parse(input),
-      sources.models(),
+      sources.pickerModels(),
       snapshot().localUrl,
     ),
   )
@@ -1034,7 +1065,7 @@ async function initialize(): Promise<void> {
   handle('modelbridge:app-config-status', (input) =>
     appConfigurations.status(
       configurableAppSchema.parse(input),
-      sources.models(),
+      sources.pickerModels(),
     ),
   )
   handle('modelbridge:app-restore-targets', (): AppRestoreTarget[] => [
@@ -1060,7 +1091,7 @@ async function initialize(): Promise<void> {
       )
     return appConfigurations.preview(target, {
       modelId,
-      models: sources.models(),
+      models: sources.pickerModels(),
       origin: `http://127.0.0.1:${local.port}`,
       key: state.vault.get('local-access'),
     })
@@ -1081,6 +1112,55 @@ async function initialize(): Promise<void> {
         appConfigurations.apply(target)
       : appConfigurations.apply(target.id, target.app)
   })
+  handle('modelbridge:model-picker', (input) => {
+    const value = modelPickerInputSchema.parse(input ?? {})
+    sources.setPicker(
+      updatePicker(
+        sources.pickerSettings(),
+        sources.models(),
+        value.changes ?? {},
+        {
+          reset: value.reset === true,
+        },
+      ),
+    )
+    return snapshot()
+  })
+  syncApps = async () => {
+    const curated = sources.pickerModels()
+    if (!curated.length) return
+    if (codex.status(curated).active)
+      await codex.syncCatalog(curated).catch((error: unknown) => {
+        log('Codex catalog sync failed', describeError(error))
+      })
+    for (const target of configurableApps) {
+      const current = appConfigurations.status(target, curated)
+      if (
+        !current.configured
+        || current.pathsStale
+        || !(current.catalogStale || current.missingModel)
+        || !current.appliedModel
+      )
+        continue
+      const modelId = equivalentPickerModel(curated, current.appliedModel)
+      if (!modelId) continue
+      try {
+        const preview = appConfigurations.preview(target, {
+          modelId,
+          models: curated,
+          origin: `http://127.0.0.1:${local.port}`,
+          key: state.vault.get('local-access'),
+        })
+        await appConfigurations.apply(preview.id, target)
+        log('updated app model list', target)
+      } catch (error) {
+        // Claude Code and VS Code need a discovered installation; the Apps
+        // tab still offers a manual update.
+        log('app model sync skipped', `${target}: ${describeError(error)}`)
+      }
+    }
+  }
+  scheduleAppSync()
   handle('modelbridge:update-check', async () => {
     await checkForUpdate()
     return snapshot()

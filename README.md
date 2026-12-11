@@ -40,6 +40,36 @@ To build the unsigned Windows development installer locally, I run
 candidate, not a verified production release; installation/upgrade/uninstall
 and the real two-machine acceptance test are still pending.
 
+## Unreleased: A short, curated model picker for every app
+
+- **One entry per model, not one per host.** With two hosts serving 30 models
+  each, my apps used to see about 90 entries (each host plus the pool). The
+  local gateway now lists each model once, routed through the pool, just like
+  the VS Code model picker. `?all=1` on `/v1/models` or `/v1/codex/models`
+  still returns the full source-qualified list, and every hidden or
+  host-qualified ID stays routable, so existing configs keep working.
+- **Model picker on the Models tab.** I choose which models my apps show. The
+  initial selection follows Copilot's own picker (`model_picker_enabled`), and
+  newly discovered models get a "New" badge. Per model I can opt into the
+  extended-context entry (256k + 1M), set a default reasoning effort, and pin
+  it to a specific host when I have more than one. "Copilot defaults" resets
+  everything.
+- **Apps stay in sync automatically.** When the picker or host catalog
+  changes, ModelBridge rewrites only the Codex model catalog file and
+  re-applies the already configured app integrations (Hermes, OpenCode,
+  OpenClaw, DeepSeek, and Claude Code / VS Code when their installation is
+  discovered). It logs and skips any app it cannot update safely.
+- **Hermes per-model context.** Hermes now gets `providers.<id>.models` as a
+  dictionary with each model's `context_length`, so `/model` switches mid-chat
+  with the right window. Transport is still configured per provider.
+- **Standalone Host shared-model checklist.** The Standalone Host keeps
+  "Share all models, including newly discovered ones" on by default. When I
+  turn it off, I tick exactly which Copilot models my clients can see, and
+  that selection now survives restarts and model refreshes.
+- **CLI.** `models picker`, `models picker reset`, `models show <ids>`,
+  `models hide <ids>`, `models extended <id> on|off`,
+  `models effort <id> <effort|default>`, and `models pin <id> <source-id|auto>`.
+
 ## What's new in 0.1.18: Reliable multi-host switching, fast failover, and legacy host upgrade cleanup
 
 - **Fast multi-host failover and unhealthy-host cooldown.** When a fallback host

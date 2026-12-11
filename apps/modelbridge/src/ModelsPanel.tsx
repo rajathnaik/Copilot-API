@@ -6,6 +6,7 @@ import { sharedModelIds, type Run } from './shared'
 import { SourceCard, useCodexModel } from './SourceCard'
 import { SourceSharing } from './SourceSharing'
 import { WebSearchModel } from './WebSearchModel'
+import { ModelPicker } from './ModelPicker'
 
 function refreshSummary(
   beforeIds: Set<string>,
@@ -160,6 +161,9 @@ export function ModelsPanel({
           </div>
         }
       </section>
+      {!!status.sources.length && (
+        <ModelPicker status={status} busy={busy} run={run} />
+      )}
       {!!status.sources.length && (
         <section>
           <div className="section-head">

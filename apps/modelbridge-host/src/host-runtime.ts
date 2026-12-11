@@ -52,9 +52,11 @@ export type HostStateSummary =
 
 export interface HostModelInfo {
   id: string
+  modelId: string
   name: string
   protocol: Protocol
   protocols: Protocol[]
+  shared: boolean
   premiumMultiplier?: number
 }
 
@@ -67,6 +69,7 @@ export interface HostSnapshot {
     signedIn: boolean
     account: string | null
     modelCount: number
+    sharesAllModels: boolean
     models: HostModelInfo[]
     signingIn: boolean
     login: CopilotLogin | null
@@ -306,8 +309,8 @@ export class HostRuntime {
     )
     this.log('host initialized', this.state.directory)
 
-    // Ensure every saved Copilot source stays shared with all models.
-    this.ensureAllCopilotModelsShared()
+    // Keep every saved Copilot source shared, honoring my model selection.
+    this.ensureCopilotShared()
 
     this.startupStatus = await this.startup.status().catch(
       (): StartupStatus => ({
@@ -360,13 +363,27 @@ export class HostRuntime {
     )
   }
 
-  private ensureAllCopilotModelsShared(): void {
+  private ensureCopilotShared(): void {
     for (const source of this.sources.list()) {
-      if (source.kind !== 'copilot') continue
-      if (!source.shared || source.sharedModelIds !== undefined) {
-        this.sources.setShared(source.id, true, null)
-      }
+      if (source.kind !== 'copilot' || source.shared) continue
+      const known = source.sharedModelIds?.filter((id) =>
+        source.models.some((model) => model.id === id),
+      )
+      this.sources.setShared(source.id, true, known ?? null)
     }
+  }
+
+  /** `null` shares every model, including newly discovered ones. */
+  setSharedModels(modelIds: string[] | null): void {
+    const source = this.copilotSource()
+    if (!source)
+      throw new Error('Sign in with GitHub Copilot before choosing models.')
+    this.sources.setShared(source.id, true, modelIds)
+    this.log(
+      'shared models updated',
+      modelIds === null ? 'all models' : `${modelIds.length} selected`,
+    )
+    this.emit()
   }
 
   async beginCopilotSignIn(): Promise<CopilotLogin> {
@@ -388,7 +405,7 @@ export class HostRuntime {
             true,
             controller.signal,
           )
-          this.ensureAllCopilotModelsShared()
+          this.ensureCopilotShared()
           this.copilotLogin = null
           this.copilotError = null
           this.log('copilot signed in')
@@ -460,7 +477,7 @@ export class HostRuntime {
     this.emit()
     try {
       await this.sources.refresh(source.id)
-      this.ensureAllCopilotModelsShared()
+      this.ensureCopilotShared()
       await this.refreshQuota(true)
       this.log(
         'copilot models refreshed',
@@ -848,18 +865,32 @@ export class HostRuntime {
         premiumLimitStatus(this.usage.month(), saved.premiumLimits)
       : []
 
-    const models: HostModelInfo[] = this.sources
-      .models(true)
-      .filter((model) => !copilot || model.sourceId === copilot.id)
-      .map((model) => ({
-        id: model.id,
-        name: model.name,
-        protocol: model.protocol,
-        protocols: model.protocols,
-        ...(model.premiumMultiplier !== undefined && {
-          premiumMultiplier: model.premiumMultiplier,
-        }),
-      }))
+    const prefix = copilot ? `${copilot.id}/` : ''
+    const models: HostModelInfo[] =
+      copilot ?
+        this.sources
+          .models()
+          .filter(
+            (model) =>
+              model.sourceId === copilot.id && model.id.startsWith(prefix),
+          )
+          .map((model) => {
+            const modelId = model.id.slice(prefix.length)
+            return {
+              id: model.id,
+              modelId,
+              name: model.name,
+              protocol: model.protocol,
+              protocols: model.protocols,
+              shared:
+                copilot.sharedModelIds === undefined
+                || copilot.sharedModelIds.includes(modelId),
+              ...(model.premiumMultiplier !== undefined && {
+                premiumMultiplier: model.premiumMultiplier,
+              }),
+            }
+          })
+      : []
 
     let stateSummary: HostStateSummary = 'setup'
     if (this.tunnel.running && this.tunnelUrl) stateSummary = 'sharing'
@@ -881,7 +912,8 @@ export class HostRuntime {
       copilot: {
         signedIn: copilot !== null,
         account: copilot?.account ?? this.copilotQuota?.login ?? null,
-        modelCount: models.length,
+        modelCount: models.filter((model) => model.shared).length,
+        sharesAllModels: copilot?.sharedModelIds === undefined,
         models,
         signingIn: this.copilotController !== null,
         login: this.copilotLogin,
