@@ -1,5 +1,4 @@
 import { createHash, timingSafeEqual } from 'node:crypto'
-import { applyAnthropicHeaders } from '../providers/anthropic-headers'
 import { Hono, type Context } from 'hono'
 
 import { bodyLimit } from 'hono/body-limit'
@@ -8,7 +7,6 @@ import { z } from 'zod'
 import { ResponsesMessagesTranslationError } from '../providers/copilot-compatibility/messages-translation'
 import {
   POOL_SOURCE_ID,
-  canonicalModelId,
   directProtocols,
   modelProtocolHeader,
   protocolSchema,
@@ -18,44 +16,25 @@ import {
   type Protocol,
   type Source,
 } from '../contracts'
-import type { AnthropicMessagesPayload } from '../providers/copilot-compatibility/anthropic'
-import {
-  prepareNativeResponsesInput,
-  withoutReplayedThinking,
-} from '../providers/copilot-compatibility/cross-model-history'
-import type { ResponseInputItem } from '../providers/copilot-compatibility/responses'
-import {
-  AdapterError,
-  errorMessage,
-  record,
-  sseResponseBody,
-} from '../adapters/json'
-import {
-  chatToResponsesRequest,
-  responsesStreamToChat,
-  responsesToChatResponse,
-} from '../adapters/chat-completions'
-import {
-  anthropicErrorType,
-  messagesToResponsesRequest,
-  responsesStreamToMessages,
-  responsesToMessagesResponse,
-} from '../adapters/anthropic-messages'
+
+import { AdapterError, errorMessage, record } from '../adapters/json'
+import { chatToResponsesRequest } from '../adapters/chat-completions'
+import { messagesToResponsesRequest } from '../adapters/anthropic-messages'
 import { createCodexCatalog } from '../harnesses/codex-catalog'
 import {
   SourceService,
   refreshHeader,
-  sourceHeaders,
   readBoundedText,
 } from '../sources/source-service'
-import { meteredFetch, type UpstreamUsage } from '../usage/usage-meter'
-import { withStreamTimeouts } from '../sources/stream-timeouts'
+import { type UpstreamUsage } from '../usage/usage-meter'
 import { classifyNetworkFailure } from '../sources/network-failure'
-import { defaultSseKeepaliveMs, withSseKeepalive } from './sse-lines'
-import {
-  stabilizeResponseItemIds,
-  withoutReplayedReasoningIds,
-} from './stable-item-ids'
+import { defaultSseKeepaliveMs } from './sse-lines'
+import { endpoints, fail, isMessagesPath, type RouteMode } from './gateway-http'
+import { appHeader, clientHeader, sendToApiSource } from './gateway-remote'
+import { relaySuccess } from './gateway-relay'
+
+export { appHeader, clientHeader } from './gateway-remote'
+import { withoutReplayedReasoningIds } from './stable-item-ids'
 import {
   unnamedClientLabel,
   usageApps,
@@ -85,9 +64,6 @@ export interface GatewayOptions {
   now?: () => number
 }
 
-export const clientHeader = 'x-modelbridge-client'
-export const appHeader = 'x-modelbridge-app'
-
 // A remote host may spend a while before its first byte (it can summarise a
 // compaction first) and applies its own limits upstream, so I give it more
 // room than Copilot gets. A streaming answer is never cut off mid-way.
@@ -112,12 +88,6 @@ function parseRetryAfterMs(
     if (delta > 0) return delta
   }
   return null
-}
-
-function isReasoningVerificationError(text: string): boolean {
-  return /could not be verified|invalid encrypted|encrypted_content/iu.test(
-    text,
-  )
 }
 
 // Names the coding tool behind a request: ModelBridge's own header first
@@ -169,26 +139,6 @@ function authorized(
   return matches(authorization, `Bearer ${key}`) || matches(apiKey, key)
 }
 
-function isMessagesPath(path: string): boolean {
-  return /\/v1\/messages(?:\/count_tokens)?$/u.test(path)
-}
-
-// Errors use the error format of the client's protocol.
-function fail(
-  protocol: Protocol,
-  status: number,
-  message: string,
-  headers?: Headers,
-): Response {
-  const body =
-    protocol === 'messages' ?
-      { type: 'error', error: { type: anthropicErrorType(status), message } }
-    : { error: { message } }
-  const output = new Headers(headers)
-  output.set('content-type', 'application/json')
-  return new Response(JSON.stringify(body), { status, headers: output })
-}
-
 async function readJson(context: Context): Promise<unknown> {
   try {
     return await context.req.json()
@@ -200,12 +150,6 @@ async function readJson(context: Context): Promise<unknown> {
     throw error
   }
 }
-const endpoints: Record<Protocol, string> = {
-  responses: 'responses',
-  messages: 'messages',
-  'chat-completions': 'chat/completions',
-}
-
 // HTTP statuses that indicate a host is rate-limited, out of credits, expired,
 // or unreachable and should trigger failover to the next host in the pool.
 function isPoolFailoverStatus(status: number): boolean {
@@ -219,8 +163,6 @@ function isPoolFailoverStatus(status: number): boolean {
     || status >= 500
   )
 }
-
-type RouteMode = 'model' | 'native' | 'direct' | 'hub'
 
 function resolveRouteMode(
   source: Source,
@@ -251,6 +193,11 @@ export function createGateway(
     options.unhealthyCooldownMs ?? defaultUnhealthyCooldownMs
   const refresh404CooldownMs =
     options.refreshCooldownMs ?? default404RefreshCooldownMs
+  // Only remote ModelBridge hosts receive this machine's name.
+  const clientNameFor = (source: Source) => {
+    const name = source.kind === 'remote' ? options.clientName?.() : undefined
+    return name ? cleanClientName(name) : undefined
+  }
   const unhealthy = new Map<string, { version: number; until: number }>()
   const last404RefreshAt = new Map<string, number>()
 
@@ -497,7 +444,7 @@ export function createGateway(
         let response: Response
         let errorText: string | null = null
         try {
-          let activeModelId = model.id
+          const activeModelId = model.id
           const payload: Record<string, unknown> = {
             ...(mode === 'hub' ?
               protocol === 'messages' ?
@@ -530,112 +477,30 @@ export function createGateway(
                   report,
                 )
           else {
-            const sendRemote = (
-              targetModelId: string,
-              nextPayload: Record<string, unknown>,
-            ) => {
-              const headersForSource = sourceHeaders(
+            const sent = await sendToApiSource(
+              sources,
+              {
                 source,
-                upstreamProtocol,
                 sourceKey,
-              )
-              applyAnthropicHeaders(headersForSource, messageHeaders)
-              if (conversation) headersForSource.set('session_id', conversation)
-              if (source.kind === 'remote') {
-                const name = options.clientName?.()
-                if (name)
-                  headersForSource.set(clientHeader, cleanClientName(name))
-                headersForSource.set(appHeader, app)
-              }
-              return meteredFetch(
-                withStreamTimeouts(sources.fetcher, attemptTimeouts),
-                `${source.baseUrl}/${endpoints[upstreamProtocol]}`,
-                {
-                  method: 'POST',
-                  headers: headersForSource,
-                  body: JSON.stringify(nextPayload),
-                  redirect: 'error',
-                  signal: context.req.raw.signal,
-                },
+                upstreamProtocol,
+                modelId: activeModelId,
+                payload,
+                messageHeaders,
+                conversation,
+                app,
+                clientName: clientNameFor(source),
+                timeouts: attemptTimeouts,
+                signal: context.req.raw.signal,
                 report,
-                {
-                  model: targetModelId,
-                  purpose: 'request',
-                  client: context.req.raw.signal,
-                },
-              )
-            }
-            response = await sendRemote(activeModelId, payload)
-            // When a remote host is reinstalled or rotates its internal source
-            // UUID, its cached remote model ID returns 404. Auto-refresh its
-            // catalog once and retry with the updated model ID.
-            if (
-              response.status === 404
-              && source.kind === 'remote'
-              && !context.req.raw.signal.aborted
-              && now() - (last404RefreshAt.get(source.id) ?? -Infinity)
-                >= refresh404CooldownMs
-            ) {
-              last404RefreshAt.set(source.id, now())
-              await sources.refresh(source.id).catch(() => undefined)
-              const refreshed = sources
-                .list()
-                .find((item) => item.id === source.id)
-              const targetCanonical = canonicalModelId(activeModelId)
-              const updatedModel = refreshed?.models.find(
-                (candidate) =>
-                  canonicalModelId(candidate.id) === targetCanonical,
-              )
-              if (updatedModel && updatedModel.id !== activeModelId) {
-                await response.body?.cancel()
-                activeModelId = updatedModel.id
-                payload.model = activeModelId
-                response = await sendRemote(activeModelId, payload)
-              }
-            }
-            // Cross-host failover can send thinking signatures or encrypted
-            // reasoning created by another host; retry once without them so
-            // mid-conversation failovers succeed even against older hosts.
-            if (
-              response.status === 400
-              && source.kind === 'remote'
-              && !context.req.raw.signal.aborted
-            ) {
-              errorText = (await readBoundedText(response, 64 * 1024))
-                .split(sourceKey)
-                .join('[redacted]')
-              if (
-                upstreamProtocol === 'messages'
-                && /signature/iu.test(errorText)
-              ) {
-                const unthought = withoutReplayedThinking(
-                  payload as unknown as AnthropicMessagesPayload,
-                )
-                if (unthought) {
-                  errorText = null
-                  response = await sendRemote(
-                    activeModelId,
-                    unthought as unknown as Record<string, unknown>,
-                  )
-                }
-              } else if (
-                upstreamProtocol === 'responses'
-                && Array.isArray(payload.input)
-                && isReasoningVerificationError(errorText)
-              ) {
-                const retry = prepareNativeResponsesInput(
-                  payload.input as Array<ResponseInputItem>,
-                  { dropAllReasoning: true },
-                )
-                if (retry.changed) {
-                  errorText = null
-                  response = await sendRemote(activeModelId, {
-                    ...payload,
-                    input: retry.input,
-                  })
-                }
-              }
-            }
+              },
+              {
+                now,
+                cooldownMs: refresh404CooldownMs,
+                lastRefreshAt: last404RefreshAt,
+              },
+            )
+            response = sent.response
+            errorText = sent.errorText
           }
         } catch (error) {
           if (
@@ -707,63 +572,16 @@ export function createGateway(
         unhealthy.delete(source.id)
         if (canFailover || !requestedModel.startsWith(`${source.id}/`))
           headers.set('x-modelbridge-source', source.label)
-        const keepaliveMs = options.sseKeepaliveMs ?? defaultSseKeepaliveMs
-        const streaming =
-          !!response.body
-          && (response.headers.get('content-type') ?? '').includes(
-            'text/event-stream',
-          )
-        const output =
-          streaming && response.body && upstreamProtocol === 'responses' ?
-            stabilizeResponseItemIds(response.body)
-          : response.body
-        if (mode !== 'hub') {
-          if (streaming && output) {
-            headers.set('cache-control', 'no-cache')
-            headers.set('x-accel-buffering', 'no')
-            return new Response(withSseKeepalive(output, keepaliveMs), {
-              status: response.status,
-              headers,
-            })
-          }
-          return new Response(output, { status: response.status, headers })
-        }
-        if (streaming && output) {
-          headers.set('content-type', 'text/event-stream')
-          headers.set('cache-control', 'no-cache')
-          headers.set('x-accel-buffering', 'no')
-          const frames =
-            protocol === 'messages' ?
-              responsesStreamToMessages(output, requestedModel)
-            : responsesStreamToChat(
-                output,
-                requestedModel,
-                record(body.stream_options)?.include_usage === true,
-              )
-          return new Response(
-            withSseKeepalive(sseResponseBody(frames), keepaliveMs),
-            { status: 200, headers },
-          )
-        }
-        let result: Record<string, unknown> | undefined
-        try {
-          result = record(
-            JSON.parse(await readBoundedText(response, 16 * 1024 * 1024)),
-          )
-        } catch {
-          result = undefined
-        }
-        if (!result)
-          return fail(protocol, 502, 'The source returned an invalid response.')
-        headers.set('content-type', 'application/json')
-        return new Response(
-          JSON.stringify(
-            protocol === 'messages' ?
-              responsesToMessagesResponse(result, requestedModel)
-            : responsesToChatResponse(result, requestedModel),
-          ),
-          { status: 200, headers },
-        )
+        return relaySuccess({
+          response,
+          headers,
+          mode,
+          protocol,
+          upstreamProtocol,
+          requestedModel,
+          body,
+          keepaliveMs: options.sseKeepaliveMs ?? defaultSseKeepaliveMs,
+        })
       }
       return fail(protocol, 502, 'No enabled host in the pool succeeded.')
     })
