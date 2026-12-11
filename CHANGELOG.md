@@ -56,6 +56,11 @@ I record notable ModelBridge changes here, newest first. The
   a free port, but it did so on any error and without saying so; now it moves
   only when the port is busy or reserved, and logs it. The local gateway on
   4321 still fails loudly, because my apps are configured with that port.
+- **Router presets: Frontier Lite and Budget Max.** My apps now also see two
+  virtual models, `router/frontier-lite` (quality first) and
+  `router/budget-max` (cost first). The local gateway picks a concrete model
+  and reasoning effort per conversation from the request alone: no extra model
+  call and no transcript replay. See "Router presets" in the README.
 
 ## 0.1.18: Reliable multi-host switching, fast failover, and legacy host upgrade cleanup
 

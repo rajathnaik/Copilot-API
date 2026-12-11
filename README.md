@@ -199,6 +199,57 @@ images larger than the model's advertised limit with a short note.
 Live verification against a real subscription is still pending for the proxied
 search path.
 
+## Router presets
+
+Next to the models I pick, the local gateway lists two router models that
+every app integration can select like any other model:
+
+| Preset | Route | Model families (first available) | Effort |
+| --- | --- | --- | --- |
+| `router/frontier-lite` | daily (default) | sol, gpt, sonnet, gpt-codex, opus | medium |
+| | deep: hard debugging, architecture, review | opus, sol, gpt, sonnet | high |
+| | investigate: bounded repo, log, SQL, browser lookups | terra, gpt-codex, sonnet, mai-code, gpt | medium |
+| | quick: small chores | haiku, flash, gpt-mini, mai-code-flash, luna | low |
+| `router/budget-max` | gather (default) | terra, mai-code, gpt-codex, gpt-mini, flash | medium |
+| | plan: hard or inconclusive work | sol, gpt, sonnet, gemini-pro | high |
+| | execute: clear change with clear verification | mai-code-flash, flash, gpt-mini, haiku, luna | low |
+
+How it routes:
+
+- **Only from the request.** I classify the latest user message with keyword
+  and shape rules (attached images, tools, request size). There is no extra
+  model call, and harness-injected context such as `<environment_context>` or
+  `<system-reminder>` is ignored. Mixed requests resolve the stronger way:
+  "find the cause and fix it" is hard work.
+- **The picker is the allowlist.** Each family resolves to its newest model in
+  my model picker. Frontier Lite takes the first family available; Budget Max
+  takes the one with the lowest Copilot premium multiplier, which is my actual
+  billing, not a benchmark price. A route with nothing available, or nothing
+  that accepts the attached images or fits the request, falls back to the
+  preset's other routes.
+- **Sticky conversations.** A conversation (Codex's `session_id`, or else its
+  first message) keeps its route. Tool-loop requests and short hand-offs such
+  as "fix it" or "commit this" stay on it. A follow-up moves only up, and only
+  for clearly hard work ("it still fails with the same error"), because a
+  model switch costs a cold prompt cache. The memory lives for 12 hours, up
+  to 1,000 conversations.
+- **Pinned effort.** The route's effort replaces the client's (clamped to what
+  the model supports), so the router models advertise no effort picker.
+- **Manual control.** `router/<preset>:<route>` pins a route, for example
+  `router/budget-max:plan`. `router/<preset>:sticky` never switches after the
+  first turn. An `x-modelbridge-route: <route>` header overrides one request.
+- **Visibility.** Each routed response carries
+  `x-modelbridge-route: <preset>/<route>; <model>; <effort>; <reason>` and
+  `x-modelbridge-source: <host>`. `GET /v1/router/presets` shows what every
+  route resolves to right now, and `POST /v1/router/dry-run` with
+  `{ "protocol": "responses", "request": { ... } }` returns the decision
+  without sending or remembering anything.
+
+Routers exist only on the local gateway; hosts never route a client's
+request. A router can't add what a harness lacks: it does not defer tool
+discovery, and it does not compact or hand off a transcript when it changes
+models. Starting a fresh session with a short brief is still up to me.
+
 ## Usage dashboard and host/client roles
 
 The original Gateway's visibility is back, in the same app:

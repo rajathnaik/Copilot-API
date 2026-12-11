@@ -346,13 +346,13 @@ async function initialize(): Promise<void> {
     {
       helper,
       verify: verifyClaude,
-      models: () => sources.pickerModels(),
+      models: () => sources.appModels(),
       origin: () => `http://127.0.0.1:${local.port}`,
     },
     {
       configPath: () => vscodeInstallation?.configPath ?? null,
       verify: verifyVsCode,
-      models: () => sources.pickerModels(),
+      models: () => sources.appModels(),
       origin: () => `http://127.0.0.1:${local.port}`,
     },
     hermesConfiguration,
@@ -544,7 +544,7 @@ async function initialize(): Promise<void> {
     sources: sources.list(),
     sourceHealth: Object.fromEntries(sourceHealth),
     models: sources.models(),
-    appModels: sources.pickerModels(),
+    appModels: sources.appModels(),
     picker: sources.pickerSettings(),
     pickerCandidates: sources.pickerCandidates(),
     sharing: transport.running,
@@ -650,7 +650,7 @@ async function initialize(): Promise<void> {
     )
     return snapshot()
   })
-  handle('modelbridge:codex-status', () => codex.status(sources.pickerModels()))
+  handle('modelbridge:codex-status', () => codex.status(sources.appModels()))
   handle('modelbridge:claude-discover', async () => {
     const found = await discoverClaude()
     if (
@@ -779,14 +779,14 @@ async function initialize(): Promise<void> {
     return codex.preview(
       value.label,
       value.modelId,
-      sources.pickerModels(),
+      sources.appModels(),
       snapshot().localUrl,
     )
   })
   handle('modelbridge:codex-revision', (input) =>
     codex.previewRevision(
       z.string().uuid().parse(input),
-      sources.pickerModels(),
+      sources.appModels(),
       snapshot().localUrl,
     ),
   )
@@ -1075,7 +1075,7 @@ async function initialize(): Promise<void> {
   handle('modelbridge:app-config-status', (input) =>
     appConfigurations.status(
       configurableAppSchema.parse(input),
-      sources.pickerModels(),
+      sources.appModels(),
     ),
   )
   handle('modelbridge:app-restore-targets', (): AppRestoreTarget[] => [
@@ -1101,7 +1101,7 @@ async function initialize(): Promise<void> {
       )
     return appConfigurations.preview(target, {
       modelId,
-      models: sources.pickerModels(),
+      models: sources.appModels(),
       origin: `http://127.0.0.1:${local.port}`,
       key: state.vault.get('local-access'),
     })
@@ -1137,7 +1137,7 @@ async function initialize(): Promise<void> {
     return snapshot()
   })
   syncApps = async () => {
-    const curated = sources.pickerModels()
+    const curated = sources.appModels()
     if (!curated.length) return
     if (codex.status(curated).active)
       await codex.syncCatalog(curated).catch((error: unknown) => {

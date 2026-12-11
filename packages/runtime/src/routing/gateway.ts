@@ -32,6 +32,13 @@ import { defaultSseKeepaliveMs } from './sse-lines'
 import { endpoints, fail, isMessagesPath, type RouteMode } from './gateway-http'
 import { appHeader, clientHeader, sendToApiSource } from './gateway-remote'
 import { relaySuccess } from './gateway-relay'
+import {
+  ROUTER_SOURCE_ID,
+  Router,
+  describeRouters,
+  routerRouteHeader,
+  withRouteEffort,
+} from './router-presets'
 
 export { appHeader, clientHeader } from './gateway-remote'
 import { withoutReplayedReasoningIds } from './stable-item-ids'
@@ -265,10 +272,13 @@ export function createGateway(
   app.get('/health', (context) =>
     context.json({ product: 'ModelBridge', status: 'ready' }),
   )
-  // The local gateway lists the curated model picker; ?all=1 lists every
-  // model. Shared gateways always serve the host's full shared list.
+  // The local gateway lists the curated model picker plus the router presets;
+  // ?all=1 lists every model. Shared gateways always serve the host's full
+  // shared list and never route.
+  const router =
+    sharedOnly ? null : new Router(() => sources.pickerModels(), now)
   const listed = (all: boolean) =>
-    sharedOnly || all ? sources.models(sharedOnly) : sources.pickerModels()
+    sharedOnly || all ? sources.models(sharedOnly) : sources.appModels()
   app.get('/v1/models', async (context) => {
     if (
       context.req.header(refreshHeader) === '1'
@@ -340,6 +350,39 @@ export function createGateway(
       return context.body(null, 304, headers)
     return context.body(body, 200, headers)
   })
+  app.get('/v1/router/presets', (context) =>
+    router ?
+      context.json({ presets: describeRouters(sources.pickerModels()) })
+    : fail('responses', 404, 'Routers are only available locally.'),
+  )
+  // Reports where a request would go without sending it or remembering it.
+  app.post('/v1/router/dry-run', async (context) => {
+    if (!router)
+      return fail('responses', 404, 'Routers are only available locally.')
+    const input = record(await readJson(context))
+    const protocol = protocolSchema.safeParse(input?.protocol ?? 'responses')
+    const request = record(input?.request)
+    if (!protocol.success || !request || typeof request.model !== 'string')
+      return fail(
+        'responses',
+        400,
+        'A dry run needs a protocol and a request with a router model.',
+      )
+    const decision = router.route(
+      {
+        model: request.model,
+        protocol: protocol.data,
+        body: request,
+        sessionId:
+          typeof input?.sessionId === 'string' ? input.sessionId : undefined,
+        override: context.req.header(routerRouteHeader),
+      },
+      true,
+    )
+    return decision ?
+        context.json(decision)
+      : fail('responses', 404, 'No listed model fits this router request.')
+  })
   // Claude Code checks prompt sizes before sending; an estimate is enough.
   app.post('/v1/messages/count_tokens', async (context) => {
     const body = record(await readJson(context))
@@ -352,13 +395,38 @@ export function createGateway(
   })
   for (const protocol of protocolSchema.options) {
     app.post(`/v1/${endpoints[protocol]}`, async (context) => {
-      const body = record(await readJson(context))
-      if (!body || typeof body.model !== 'string')
+      const parsed = record(await readJson(context))
+      if (!parsed || typeof parsed.model !== 'string')
         return fail(protocol, 400, 'A source-qualified model is required.')
-      const requestedModel = body.model
+      const requestedModel = parsed.model
+      let body = parsed
+      let routedModel = requestedModel
+      let routeLabel: string | undefined
+      if (router && requestedModel.startsWith(`${ROUTER_SOURCE_ID}/`)) {
+        const decision = router.route({
+          model: requestedModel,
+          protocol,
+          body,
+          sessionId: context.req.header('session_id'),
+          override: context.req.header(routerRouteHeader),
+        })
+        if (!decision)
+          return fail(
+            protocol,
+            404,
+            'No model in the model picker fits this router. Show more models in the picker.',
+          )
+        routedModel = decision.modelId
+        body = withRouteEffort(
+          protocol,
+          { ...body, model: routedModel },
+          decision.effort,
+        )
+        routeLabel = `${decision.preset}/${decision.route}; ${decision.modelName}${decision.effort ? `; ${decision.effort}` : ''}; ${decision.reason}`
+      }
       const isPooled =
-        !sharedOnly && requestedModel.startsWith(`${POOL_SOURCE_ID}/`)
-      const routes = sources.resolveRoutes(requestedModel, sharedOnly)
+        !sharedOnly && routedModel.startsWith(`${POOL_SOURCE_ID}/`)
+      const routes = sources.resolveRoutes(routedModel, sharedOnly)
       if (!routes.length)
         return fail(protocol, 404, 'Model is not available on this gateway.')
       const attempts = routes
@@ -570,8 +638,13 @@ export function createGateway(
             : new Response(text, { status: response.status, headers })
         }
         unhealthy.delete(source.id)
-        if (canFailover || !requestedModel.startsWith(`${source.id}/`))
+        if (
+          canFailover
+          || routeLabel
+          || !routedModel.startsWith(`${source.id}/`)
+        )
           headers.set('x-modelbridge-source', source.label)
+        if (routeLabel) headers.set(routerRouteHeader, routeLabel)
         return relaySuccess({
           response,
           headers,
