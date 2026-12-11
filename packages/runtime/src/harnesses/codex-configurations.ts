@@ -195,6 +195,34 @@ export class CodexConfigurations {
     return this.saved !== null
   }
 
+  // Rewrites only the ModelBridge-owned catalog file for the active
+  // configuration, so picker changes reach Codex without editing config.toml.
+  // Returns false when a full re-apply is required instead.
+  async syncCatalog(models: AvailableModel[]): Promise<boolean> {
+    return this.exclusive(async () => {
+      const saved = this.saved
+      const active = saved?.revisions.find(
+        (revision) =>
+          revision.id === saved.active && revision.action === 'configure',
+      )
+      if (!saved || !active || saved.pending) return false
+      if (!resolveCodexCatalogModel(models, active.model)) return false
+      const catalog = JSON.stringify(createCodexCatalog(models))
+      if (catalog === active.catalog) return true
+      if (Buffer.byteLength(catalog) > 1024 * 1024) return false
+      const catalogPath = configValue(active.content).model_catalog_json
+      if (typeof catalogPath !== 'string') return false
+      atomicWrite(catalogPath, catalog)
+      await this.persist({
+        ...saved,
+        revisions: saved.revisions.map((revision) =>
+          revision.id === active.id ? { ...revision, catalog } : revision,
+        ),
+      })
+      return true
+    })
+  }
+
   private prepare(
     label: string,
     before: string | null,

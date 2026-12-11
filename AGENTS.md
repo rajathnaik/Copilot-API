@@ -11,16 +11,18 @@
 - `apps/modelbridge/` owns Electron, IPC, profile composition, UI,
   tray and external CLI processes. Its new app ID is
   `com.rajathnaik.modelbridge`. Install and data folders are chosen in the
-  installer (defaults `%LOCALAPPDATA%\Programs\ModelBridge` and
-  `%APPDATA%\ModelBridge`). The data folder is recorded in
+  installer (defaults `C:\MB\ModelBridge` and `C:\MB\Data`; an existing
+  `%APPDATA%\ModelBridge` profile is kept in place). Development runs use
+  `%APPDATA%\ModelBridge`. The data folder is recorded in
   `HKCU\Software\ModelBridge\DataDir` and in `data-location.txt` beside the
   exe; the packaged app reads only the file at startup, and `--user-data-dir`
   overrides both.
 - `apps/modelbridge-host/` owns the compact, single-purpose Windows background
   host (`ModelBridgeHost.exe`) that shares a GitHub Copilot subscription over
   Microsoft Dev Tunnels with Bearer API key authentication and no Electron or
-  client/app configuration. It uses an isolated data folder
-  (`%APPDATA%\ModelBridgeHost`) and default gateway port `4323`, and shares
+  client/app configuration. It installs to `C:\MB\Host` by default and keeps
+  portable data in `<host-folder>\data` (legacy `%APPDATA%\ModelBridgeHost`
+  data is migrated), uses default gateway port `4323`, and shares
   host runtime helpers (`diagnostics`, `devtunnel-process`, `tunnel-watchdog`)
   via `@modelbridge/runtime/host`.
 - `packages/runtime/` owns source/model contracts, routing, authenticated
@@ -29,6 +31,12 @@
 - Source-qualified model IDs are explicit routes, not aliases that may fall
   back to another account/provider. Local and shared listeners use separate
   keys; only explicitly shared sources may be exposed remotely.
+- App-facing model lists (local `/v1/models`, Codex catalog, app integrations)
+  come from `SourceService.pickerModels()`, which collapses each canonical
+  model to one entry (pool unless pinned) and applies the persisted
+  `state.modelPicker` overrides. The curation logic lives in
+  `packages/runtime/src/sources/model-picker.ts`. Shared gateways and
+  `?all=1` return the full list. Hidden and `-1m` IDs must stay routable.
 - Preserve Git history, published releases and unrelated user data. Replacement
   of the old local products is approved only after the unified installer is
   ready; use their exact uninstallers, not broad directory deletion.
@@ -43,6 +51,9 @@
 - Changed production logic must have at least 80% line coverage. Exercise
   streaming, exact routes, credentials, source-sharing boundaries, restart
   persistence and tunnel failure paths, not only successful discovery.
+  `packages/runtime`'s `test` script runs with `--coverage`, and its
+  `bunfig.toml` fails any runtime file under 80% lines or functions. The apps'
+  Electron and UI code is covered by the native test step instead.
 - Native desktop tests use isolated temporary profiles and synthetic local
   providers. Never launch automated tests against real user profiles, modify
   real harness settings, provision live tunnels or print credentials.
@@ -51,7 +62,7 @@
 
 ## Product scope and releases
 
-- `0.1.18` (a pre-release) is a development foundation, not a shipped universal product.
+- `0.1.19` (a pre-release) is a development foundation, not a shipped universal product.
   Direct Copilot hosting and revision-safe Codex configuration are implemented
   with synthetic/native isolated checks. Do not claim real subscription,
   tunnel or two-machine acceptance before live verification. Additional harness

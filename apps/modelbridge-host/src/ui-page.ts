@@ -316,6 +316,16 @@ export function renderHostPage(): string {
 
       <details id="modelsDetails" class="hidden">
         <summary id="modelsSummary">Shared Models (0)</summary>
+        <label class="model-item">
+          <span class="model-name">
+            <input type="checkbox" id="shareAllModels" />
+            Share all models, including newly discovered ones
+          </span>
+        </label>
+        <div class="row hidden" id="modelSelectionActions">
+          <button id="selectAllModelsBtn">Select all</button>
+          <button id="clearModelsBtn">Clear</button>
+        </div>
         <div id="modelList" class="model-list"></div>
       </details>
     </div>
@@ -602,16 +612,28 @@ export function renderHostPage(): string {
       $('modelSummary').textContent = s.copilot.modelCount ? (s.copilot.modelCount + ' shared') : '';
       if (s.copilot.models.length) {
         $('modelsDetails').classList.remove('hidden');
-        $('modelsSummary').textContent = 'Shared Models (' + s.copilot.models.length + ')';
+        $('modelsSummary').textContent = 'Shared Models (' + s.copilot.modelCount + ' of ' + s.copilot.models.length + ')';
+        $('shareAllModels').checked = s.copilot.sharesAllModels;
+        $('modelSelectionActions').classList.toggle('hidden', s.copilot.sharesAllModels);
         const list = $('modelList');
         list.innerHTML = '';
         for (const m of s.copilot.models) {
-          const el = document.createElement('div');
+          const el = document.createElement('label');
           el.className = 'model-item';
           const name = document.createElement('span');
           name.className = 'model-name';
-          name.textContent = m.name;
-          name.title = m.id;
+          const box = document.createElement('input');
+          box.type = 'checkbox';
+          box.checked = m.shared;
+          box.disabled = s.copilot.sharesAllModels;
+          box.onchange = () => {
+            const ids = s.copilot.models
+              .filter((x) => (x.modelId === m.modelId ? box.checked : x.shared))
+              .map((x) => x.modelId);
+            runAction(() => api('/api/models/shared', { modelIds: ids }));
+          };
+          name.append(box, ' ' + m.name);
+          name.title = m.modelId;
           const mult = document.createElement('span');
           mult.className = 'tag';
           mult.textContent = m.premiumMultiplier !== undefined ? (m.premiumMultiplier + 'x') : m.protocol;
@@ -772,6 +794,18 @@ export function renderHostPage(): string {
       }
     });
     $('refreshModelsBtn').onclick = () => runAction(() => api('/api/copilot/refresh', {}));
+    $('shareAllModels').onchange = (event) => {
+      const models = currentState ? currentState.copilot.models : [];
+      const ids = event.target.checked ? null : models.map((m) => m.modelId);
+      runAction(() => api('/api/models/shared', { modelIds: ids }));
+    };
+    $('selectAllModelsBtn').onclick = () => runAction(() => api('/api/models/shared', {
+      modelIds: (currentState ? currentState.copilot.models : []).map((m) => m.modelId),
+    }));
+    $('clearModelsBtn').onclick = () => {
+      if (!confirm('Stop sharing every model? Clients will see an empty list.')) return;
+      runAction(() => api('/api/models/shared', { modelIds: [] }));
+    };
     $('copyCopilotCodeBtn').onclick = () => {
       if (currentState && currentState.copilot.login) copyText(currentState.copilot.login.code, $('copyCopilotCodeBtn'), 'Copy Code');
     };

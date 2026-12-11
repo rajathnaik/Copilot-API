@@ -121,6 +121,10 @@ const limitsSchema = z
 
 const openUrlSchema = z.object({ url: z.string().url() }).strict()
 
+const sharedModelsSchema = z
+  .object({ modelIds: z.array(z.string().min(1)).max(500).nullable() })
+  .strict()
+
 export async function startUiServer(
   options: UiServerOptions,
 ): Promise<UiServer> {
@@ -234,6 +238,12 @@ export async function startUiServer(
         }
         if (method === 'POST' && url.pathname === '/api/copilot/refresh') {
           await options.runtime.refreshModels()
+          sendJson(response, 200, { ok: true })
+          return
+        }
+        if (method === 'POST' && url.pathname === '/api/models/shared') {
+          const body = sharedModelsSchema.parse(await readJsonBody(request))
+          options.runtime.setSharedModels(body.modelIds)
           sendJson(response, 200, { ok: true })
           return
         }

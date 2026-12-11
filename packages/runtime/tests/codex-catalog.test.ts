@@ -44,7 +44,7 @@ test('Codex uses a native models envelope and exact qualified routes, with conse
     'source/two',
   ])
   expect(catalog.models[0]).toMatchObject({
-    display_name: 'One / Host',
+    display_name: 'One',
     shell_type: 'unified_exec',
     context_window: 32000,
     visibility: 'list',
@@ -292,36 +292,36 @@ test('Codex catalog splits >=512k models into 256k default and full-context vari
 
   const bySlug = new Map(catalog.models.map((m) => [m.slug, m]))
   expect(bySlug.get('copilot/claude-opus-5.5')).toMatchObject({
-    display_name: 'Claude Opus 5.5 (256k) / GitHub Copilot',
+    display_name: 'Claude Opus 5.5 (256k)',
     context_window: CODEX_COMPACT_CONTEXT_WINDOW,
     max_context_window: CODEX_COMPACT_CONTEXT_WINDOW,
     max_output_tokens: 64_000,
     supports_search_tool: true,
   })
   expect(bySlug.get('copilot/claude-opus-5.5-1m')).toMatchObject({
-    display_name: 'Claude Opus 5.5 (1M) / GitHub Copilot',
+    display_name: 'Claude Opus 5.5 (1M)',
     context_window: 1_000_000,
     max_context_window: 1_000_000,
     max_output_tokens: 64_000,
     supports_search_tool: true,
   })
   expect(bySlug.get('copilot/gemini-4-neon-1m')).toMatchObject({
-    display_name: 'Gemini 4 Neon (1M) / GitHub Copilot',
+    display_name: 'Gemini 4 Neon (1M)',
     context_window: 1_048_576,
     max_context_window: 1_048_576,
   })
   expect(bySlug.get('copilot/mid-512-512k')).toMatchObject({
-    display_name: 'Mid 512 (512k) / GitHub Copilot',
+    display_name: 'Mid 512 (512k)',
     context_window: 512_000,
     max_context_window: 512_000,
   })
   expect(bySlug.get('copilot/gpt-5.4')).toMatchObject({
-    display_name: 'GPT-5.4 / GitHub Copilot',
+    display_name: 'GPT-5.4',
     context_window: 400_000,
     max_context_window: 400_000,
   })
   expect(bySlug.get('copilot/custom')).toMatchObject({
-    display_name: 'Custom / GitHub Copilot',
+    display_name: 'Custom',
     context_window: 1_000_000,
   })
   expect(
@@ -441,6 +441,27 @@ test('CodexConfigurations accepts full-context variant slugs without flagging mi
     expect(status.effective.model).toBe('copilot/claude-opus-5.5-1m')
     expect(status.missingModel).toBe(false)
     expect(status.catalogStale).toBe(false)
+
+    // Picker changes rewrite only the ModelBridge-owned catalog file.
+    const config = fs.readFileSync(path.join(dir, 'config.toml'), 'utf8')
+    const updated = [
+      ...models,
+      {
+        ...models[0],
+        id: 'copilot/gpt-6',
+        name: 'GPT-6',
+        contextWindow: 400_000,
+      },
+    ]
+    expect(configs.status(updated).catalogStale).toBe(true)
+    expect(await configs.syncCatalog(updated)).toBe(true)
+    expect(configs.status(updated).catalogStale).toBe(false)
+    expect(fs.readFileSync(path.join(dir, 'config.toml'), 'utf8')).toBe(config)
+    expect(fs.readFileSync(preview.catalogPath, 'utf8')).toContain(
+      'copilot/gpt-6',
+    )
+    // A catalog without the configured default needs a full re-apply.
+    expect(await configs.syncCatalog([updated[1]])).toBe(false)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }

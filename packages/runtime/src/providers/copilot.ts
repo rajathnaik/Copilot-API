@@ -93,6 +93,7 @@ const catalogSchema = z.object({
       z.object({
         id: z.string().min(1).max(512),
         name: z.string().optional(),
+        model_picker_enabled: z.boolean().optional(),
         supported_endpoints: z.array(z.string()).optional(),
         policy: z.object({ state: z.string() }).optional(),
         billing: z
@@ -502,6 +503,9 @@ export class CopilotProvider {
         premiumMultiplier:
           model.billing?.multiplier
           ?? (model.billing?.is_premium === false ? 0 : undefined),
+        ...(model.model_picker_enabled !== undefined && {
+          pickerEnabled: model.model_picker_enabled,
+        }),
       })
     }
     if (!models.length)

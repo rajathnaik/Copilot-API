@@ -1,6 +1,6 @@
 {
   "name": "@modelbridge/runtime",
-  "version": "0.1.18",
+  "version": "0.1.19",
   "private": true,
   "type": "module",
   "exports": {
@@ -12,13 +12,14 @@
     "./copilot": "./src/providers/copilot.ts",
     "./codex": "./src/harnesses/codex-configurations.ts",
     "./apps": "./src/harnesses/app-configurations.ts",
+    "./picker": "./src/sources/model-picker.ts",
     "./usage": "./src/usage/usage-ledger.ts",
     "./limits": "./src/usage/premium-limits.ts"
   },
   "scripts": {
     "lint": "eslint --cache .",
     "typecheck": "tsc --noEmit",
-    "test": "bun test ./tests"
+    "test": "bun test ./tests --coverage"
   },
   "dependencies": {
     "@hono/node-server": "^1.19.15",

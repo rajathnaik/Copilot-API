@@ -46,21 +46,19 @@ export function expandContextVariants(
     const fullId = fullContextVariantId(model.id, model)
     if (
       fullId
+      && model.contextVariants === false
+      && typeof model.contextWindow === 'number'
+    ) {
+      // Extended context is opt-in in the model picker; until then I only list
+      // the compact entry under the plain model name.
+      expanded.push(compactVariant(model, model.name))
+    } else if (
+      fullId
       && !existingIds.has(fullId)
       && typeof model.contextWindow === 'number'
     ) {
       const { label } = formatContextVariant(model.contextWindow)
-      expanded.push({
-        ...model,
-        name: `${model.name} (256k)`,
-        contextWindow: COMPACT_CONTEXT_WINDOW,
-        ...(model.maxOutputTokens !== undefined && {
-          maxOutputTokens: Math.min(
-            model.maxOutputTokens,
-            COMPACT_CONTEXT_WINDOW,
-          ),
-        }),
-      })
+      expanded.push(compactVariant(model, `${model.name} (256k)`))
       expanded.push({
         ...model,
         id: fullId,
@@ -72,6 +70,17 @@ export function expandContextVariants(
     }
   }
   return expanded
+}
+
+function compactVariant(model: AvailableModel, name: string): AvailableModel {
+  return {
+    ...model,
+    name,
+    contextWindow: COMPACT_CONTEXT_WINDOW,
+    ...(model.maxOutputTokens !== undefined && {
+      maxOutputTokens: Math.min(model.maxOutputTokens, COMPACT_CONTEXT_WINDOW),
+    }),
+  }
 }
 
 export function resolveContextVariant(

@@ -6,6 +6,7 @@ import type {
 } from '@modelbridge/runtime/apps'
 import {
   expandContextVariants,
+  pickerAppFor,
   preferredVsCodeProtocol,
   type AvailableModel,
   type Role,
@@ -28,8 +29,12 @@ import type { VsCodeInstallation } from '../electron/vscode-discovery'
 
 export type TryPreset = Omit<PlaygroundPreset, 'nonce'>
 
+// Apps that send each model over its own best native API.
+const nativePerModel = (info: AppInfo) =>
+  info.id === 'vscode' || info.id === 'hermes'
+
 const probeProtocol = (info: AppInfo, model?: AvailableModel) =>
-  info.id === 'vscode' && model ? preferredVsCodeProtocol(model) : info.protocol
+  nativePerModel(info) && model ? preferredVsCodeProtocol(model) : info.protocol
 
 const multiplier = (model: AvailableModel) => model.premiumMultiplier ?? 0
 
@@ -55,8 +60,11 @@ export function AppsPanel({
 }) {
   const [appId, setAppId] = useState(apps[0].id)
   const info = apps.find((item) => item.id === appId) ?? apps[0]
-  const baseModels = status.models.filter((model) =>
-    info.id === 'vscode' ?
+  const pickerApp = pickerAppFor(info.id)
+  const listed =
+    (pickerApp && status.appModelsFor[pickerApp]) || status.appModels
+  const baseModels = listed.filter((model) =>
+    nativePerModel(info) ?
       model.protocols.length > 0
     : model.protocols.includes(info.protocol),
   )
@@ -90,7 +98,7 @@ export function AppsPanel({
       </label>
       <p className="muted">
         {info.description} Speaks{' '}
-        {info.id === 'vscode' ?
+        {nativePerModel(info) ?
           'Responses, Anthropic Messages and Chat Completions'
         : protocolLabels[info.protocol]}
         .{' '}
@@ -101,7 +109,7 @@ export function AppsPanel({
       <ConnectionDetails info={info} base={base} models={models} />
       {info.id === 'codex' ?
         <div className="app-card">
-          <CodexPanel key={settingsRevision} models={status.models} />
+          <CodexPanel key={settingsRevision} models={listed} />
         </div>
       : info.automatic ?
         <HarnessSetup
@@ -161,7 +169,7 @@ function ConnectionDetails({
         </dd>
         <dt>Endpoint</dt>
         <dd>
-          {info.id === 'vscode' ?
+          {nativePerModel(info) ?
             <>
               <code>
                 POST /v1/responses, /v1/messages, /v1/chat/completions
@@ -243,6 +251,19 @@ function HarnessSetup({
     app !== 'claude-code' && app !== 'vscode',
   )
   const [targetConfigPath, setTargetConfigPath] = useState('')
+  async function refreshHermesStatus() {
+    if (app !== 'hermes') return
+    try {
+      const result = await window.modelbridge.appConfigStatus(app)
+      if (!result.ok) throw new Error(result.error)
+      setState(result.value)
+    } catch (reason) {
+      setError(
+        (current) =>
+          `${current}\n${failure(reason, 'Could not refresh Hermes status.')}`,
+      )
+    }
+  }
   async function run<T>(
     operation: () => Promise<Result<T>>,
     accept: (value: T) => void,
@@ -252,9 +273,13 @@ function HarnessSetup({
     try {
       const result = await operation()
       if (result.ok) accept(result.value)
-      else setError(result.error)
+      else {
+        setError(result.error)
+        await refreshHermesStatus()
+      }
     } catch (reason) {
       setError(failure(reason, `${info.name} setup failed.`))
+      await refreshHermesStatus()
     } finally {
       setBusy(false)
     }
@@ -281,9 +306,12 @@ function HarnessSetup({
     )
   const label =
     state?.error ? 'Unreadable'
+    : state?.hermesCompatibility?.state === 'needs-update' ?
+      'Needs Hermes update'
     : state?.pathsStale ? 'Paths out of date'
     : state?.missingModel ? 'Model unavailable'
     : state?.configured && state.catalogStale ? 'Models out of date'
+    : state?.hermesCompatibility?.state === 'unverified' ? 'Hermes not verified'
     : state?.configured ? 'Uses ModelBridge'
     : state?.externalEdit ? 'Changed outside ModelBridge'
     : state?.exists ? 'Not set up'
@@ -318,6 +346,8 @@ function HarnessSetup({
               || state?.externalEdit
               || state?.catalogStale
               || state?.pathsStale
+              || state?.hermesCompatibility?.state === 'needs-update'
+              || state?.hermesCompatibility?.state === 'unverified'
             ) ?
               'near'
             : state?.configured ? 'ok'
@@ -333,6 +363,20 @@ function HarnessSetup({
           overwrites a file it cannot read.
         </div>
       )}
+      {app === 'hermes'
+        && state?.hermesCompatibility?.state === 'needs-update' && (
+          <div className="notice warn" role="status">
+            Hermes rejected the last ModelBridge setup. The previous managed
+            settings were restored. {state.hermesCompatibility.message} Update
+            Hermes, then preview and apply the setup again.
+          </div>
+        )}
+      {app === 'hermes'
+        && state?.hermesCompatibility?.state === 'unverified' && (
+          <div className="notice warn" role="status">
+            {state.hermesCompatibility.message}
+          </div>
+        )}
       {state?.pathsStale && (
         <div className="notice warn" role="status">
           {app === 'vscode' ?
@@ -906,12 +950,12 @@ function ConnectionTest({
         const total = Array.isArray(data) ? data.length : 0
         if (!models.length)
           throw new Error(
-            info.id === 'vscode' ?
+            nativePerModel(info) ?
               `${plural(total, 'model')} listed, but none are available.`
             : `${plural(total, 'model')} listed, but none serve ${protocolLabels[info.protocol]}.`,
           )
-        return info.id === 'vscode' ?
-            `${plural(total, 'model')} listed; ${models.length} ready for VS Code`
+        return nativePerModel(info) ?
+            `${plural(total, 'model')} listed; ${models.length} ready for ${info.name}`
           : `${plural(total, 'model')} listed; ${models.length} serve ${protocolLabels[info.protocol]}`
       })
       for (const source of role === 'client' ? remotes : [])
@@ -1053,7 +1097,7 @@ function ModelSweep({
       <summary>Test every model (optional)</summary>
       <p className="muted">
         Sends one short request per selected model on{' '}
-        {info.id === 'vscode' ?
+        {nativePerModel(info) ?
           'each model’s best native API'
         : protocolLabels[info.protocol]}
         . On Copilot each request uses premium requests at the model’s

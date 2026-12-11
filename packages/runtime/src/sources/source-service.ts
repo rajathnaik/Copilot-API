@@ -22,15 +22,25 @@ import {
   servedProtocols,
   sharingInputSchema,
   webSearchCandidates,
+  defaultModelPicker,
+  modelPickerSchema,
   type AvailableModel,
   type Credentials,
   type Model,
+  type ModelPickerSettings,
   type Protocol,
   type Source,
   type SourceInput,
   type SourceUpdate,
 } from '../contracts'
 import { classifyNetworkFailure } from './network-failure'
+import { routerModels } from '../routing/router-presets'
+import {
+  curatedModels,
+  modelsForApp,
+  pickerCandidates,
+  type PickerCandidate,
+} from './model-picker'
 
 export type SourceFetch = (url: string, init?: RequestInit) => Promise<Response>
 
@@ -83,6 +93,7 @@ const discoverySchema = z.object({
             protocol: protocolSchema,
             protocols: z.array(protocolSchema).min(1).max(3).optional(),
             premiumMultiplier: z.number().nonnegative().max(1000).optional(),
+            pickerEnabled: z.boolean().optional(),
             ...modelCapabilitiesSchema.shape,
           })
           .optional(),
@@ -124,6 +135,8 @@ export class SourceService {
   private readonly sourceVersions = new Map<string, number>()
   private readonly lastRefreshedAt = new Map<string, number>()
   private readonly refreshing = new Map<string, Promise<void>>()
+  private picker: ModelPickerSettings = defaultModelPicker
+  private persistPicker?: (settings: ModelPickerSettings) => void
   readonly copilot: CopilotProvider
 
   private markChanged(ids: string[]) {
@@ -290,6 +303,7 @@ export class SourceService {
         primary: { source: Source; model: Model }
         protocols: Set<Protocol>
         sourceIds: string[]
+        pickerEnabled?: boolean
       }
     >()
     for (const source of this.sources) {
@@ -304,12 +318,16 @@ export class SourceService {
             primary: { source, model },
             protocols: new Set(served),
             sourceIds: [source.id],
+            pickerEnabled: model.pickerEnabled,
           })
         } else {
           for (const proto of served) existing.protocols.add(proto)
           if (!existing.sourceIds.includes(source.id)) {
             existing.sourceIds.push(source.id)
           }
+          if (model.pickerEnabled !== undefined)
+            existing.pickerEnabled =
+              existing.pickerEnabled === true || model.pickerEnabled
         }
       }
     }
@@ -328,6 +346,9 @@ export class SourceService {
           premiumMultiplier: model.premiumMultiplier,
         }),
         poolSourceIds: group.sourceIds,
+        ...(group.pickerEnabled !== undefined && {
+          pickerEnabled: group.pickerEnabled,
+        }),
       })
     }
     return result
@@ -346,12 +367,54 @@ export class SourceService {
         ...(model.premiumMultiplier !== undefined && {
           premiumMultiplier: model.premiumMultiplier,
         }),
+        ...(model.pickerEnabled !== undefined && {
+          pickerEnabled: model.pickerEnabled,
+        }),
       })),
     )
     if (!sharedOnly && this.sources.length >= 2) {
       return [...this.pooledModels(), ...direct]
     }
     return direct
+  }
+
+  // Client-side model picker. Apps and the local /v1/models list only these
+  // curated models; every model stays routable by its exact ID.
+  usePicker(
+    initial: ModelPickerSettings | undefined,
+    persist: (settings: ModelPickerSettings) => void,
+  ): void {
+    this.picker = modelPickerSchema.parse(initial ?? defaultModelPicker)
+    this.persistPicker = persist
+  }
+
+  pickerSettings(): ModelPickerSettings {
+    return structuredClone(this.picker)
+  }
+
+  setPicker(settings: ModelPickerSettings): void {
+    const next = modelPickerSchema.parse(settings)
+    this.persistPicker?.(next)
+    this.picker = next
+  }
+
+  pickerModels(): AvailableModel[] {
+    return curatedModels(this.models(), this.picker)
+  }
+
+  // Models offered to app integrations: the picker plus the router presets
+  // that the picker's models can serve, narrowed by the app's own selection.
+  appModels(app?: string): AvailableModel[] {
+    const curated = this.pickerModels()
+    return modelsForApp(
+      [...curated, ...routerModels(curated)],
+      this.picker,
+      app,
+    )
+  }
+
+  pickerCandidates(): PickerCandidate[] {
+    return pickerCandidates(this.models(), this.picker)
   }
 
   resolve(id: string, sharedOnly = false) {
@@ -656,6 +719,10 @@ export class SourceService {
         ...(kind === 'remote'
           && model.modelbridge?.premiumMultiplier !== undefined && {
             premiumMultiplier: model.modelbridge.premiumMultiplier,
+          }),
+        ...(kind === 'remote'
+          && model.modelbridge?.pickerEnabled !== undefined && {
+            pickerEnabled: model.modelbridge.pickerEnabled,
           }),
       }
     })

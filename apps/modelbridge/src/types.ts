@@ -25,9 +25,14 @@ import type { ClaudeInstallation } from '../electron/claude-discovery'
 import type { VsCodeInstallation } from '../electron/vscode-discovery'
 import type { UpdateState } from '../electron/updates'
 import type { TunnelHealth } from '../electron/tunnel-watchdog'
-import type { TunnelHealthSettings } from '@modelbridge/runtime/contracts'
+import type {
+  ModelPickerInput,
+  ModelPickerSettings,
+  TunnelHealthSettings,
+} from '@modelbridge/runtime/contracts'
+import type { PickerCandidate } from '@modelbridge/runtime/picker'
 
-export type { UpdateState, TunnelHealth }
+export type { UpdateState, TunnelHealth, PickerCandidate }
 
 export interface DataLocationStatus {
   path: string
@@ -51,6 +56,12 @@ export interface AppStatus {
   // Result of the last connection check for each source, by source ID.
   sourceHealth: Record<string, SourceHealth>
   models: AvailableModel[]
+  // The curated list app integrations and the local /v1/models receive.
+  appModels: AvailableModel[]
+  // The models each app lists after its own selection and context limit.
+  appModelsFor: Record<string, AvailableModel[]>
+  picker: ModelPickerSettings
+  pickerCandidates: PickerCandidate[]
   sharing: boolean
   remoteUrl: string | null
   transportError: string | null
@@ -193,6 +204,7 @@ export interface ModelBridgeAPI {
     app: ConfigurableApp,
   ): Promise<Result<AppConfigurationPreview>>
   applyAppConfig(id: string): Promise<Result<AppConfigurationStatus>>
+  updateModelPicker(input: ModelPickerInput): Promise<Result<AppStatus>>
   checkForUpdate(): Promise<Result<AppStatus>>
   // Downloads, verifies, then restarts ModelBridge into the installer.
   installUpdate(): Promise<Result<AppStatus>>

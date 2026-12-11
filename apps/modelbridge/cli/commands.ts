@@ -5,7 +5,12 @@ import {
   configurableApps,
   configurableAppSchema,
 } from '@modelbridge/runtime/apps'
-import { roleSchema } from '@modelbridge/runtime/contracts'
+import {
+  pickerAppFor,
+  pickerApps,
+  reasoningEffortSchema,
+  roleSchema,
+} from '@modelbridge/runtime/contracts'
 import { usageRanges } from '@modelbridge/runtime/usage'
 import type { Channel, EmitChunk } from '../electron/channels'
 
@@ -39,6 +44,23 @@ const appId = (value: string) =>
   value === 'codex' ? value : configurableAppSchema.parse(value)
 const statusFields = (value: unknown, field: string) =>
   object.parse(value)[field]
+const splitIds = (ids: string) =>
+  ids
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean)
+const pickerChanges = (ids: string, change: Record<string, unknown>) => ({
+  changes: Object.fromEntries(splitIds(ids).map((id) => [id, change])),
+})
+const pickerAppArg = (value: string) => {
+  const app = pickerAppFor(value)
+  if (!app) throw new Error(`Use one of: ${pickerApps.join(', ')}.`)
+  return app
+}
+const onOff = (value: string) => {
+  if (value !== 'on' && value !== 'off') throw new Error('Use on or off.')
+  return value === 'on'
+}
 
 function action(
   name: string,
@@ -147,6 +169,106 @@ export const commands: Command[] = [
     'models refresh',
     'Refresh models across every configured source.',
     'modelbridge:refresh-all-sources',
+  ),
+  {
+    name: 'models picker',
+    usage: 'models picker',
+    description: 'List the curated models apps see, one row per model.',
+    arguments: 0,
+    run: async (context) =>
+      statusFields(
+        await context.call('modelbridge:status'),
+        'pickerCandidates',
+      ),
+  },
+  action(
+    'models picker reset',
+    'models picker reset',
+    "Follow Copilot's own model picker again and clear overrides.",
+    'modelbridge:model-picker',
+    () => ({ reset: true }),
+  ),
+  action(
+    'models show',
+    'models show <model-id[,model-id...]>',
+    'Show models in app pickers (canonical IDs, comma-separated).',
+    'modelbridge:model-picker',
+    ({ args }) => pickerChanges(args[0], { visible: true }),
+    { arguments: 1 },
+  ),
+  action(
+    'models hide',
+    'models hide <model-id[,model-id...]>',
+    'Hide models from app pickers; they stay callable by ID.',
+    'modelbridge:model-picker',
+    ({ args }) => pickerChanges(args[0], { visible: false }),
+    { arguments: 1 },
+  ),
+  action(
+    'models extended',
+    'models extended <model-id> <on|off>',
+    'Add or remove the full-context entry next to the 256k one.',
+    'modelbridge:model-picker',
+    ({ args }) =>
+      pickerChanges(args[0], {
+        extendedContext: onOff(args[1]) || null,
+      }),
+    { arguments: 2 },
+  ),
+  action(
+    'models effort',
+    'models effort <model-id> <effort|default>',
+    'Set the default reasoning effort apps start with.',
+    'modelbridge:model-picker',
+    ({ args }) =>
+      pickerChanges(args[0], {
+        effort:
+          args[1] === 'default' ? null : reasoningEffortSchema.parse(args[1]),
+      }),
+    { arguments: 2 },
+  ),
+  action(
+    'models pin',
+    'models pin <model-id> <source-id|auto>',
+    'Serve a model from one host instead of the failover pool.',
+    'modelbridge:model-picker',
+    ({ args }) =>
+      pickerChanges(args[0], {
+        pinnedSourceId:
+          args[1] === 'auto' ? null : z.string().uuid().parse(args[1]),
+      }),
+    { arguments: 2 },
+  ),
+  action(
+    'models app',
+    'models app <app> <model-id[,model-id...]|all>',
+    'Choose which picker models one app lists (codex, hermes, vscode, ...).',
+    'modelbridge:model-picker',
+    ({ args }) => ({
+      apps: {
+        [pickerAppArg(args[0])]: {
+          models: args[1] === 'all' ? null : splitIds(args[1]),
+        },
+      },
+    }),
+    { arguments: 2 },
+  ),
+  action(
+    'models app-context',
+    'models app-context <app> <tokens|default>',
+    'Cap the context window one app sees so it compacts sooner.',
+    'modelbridge:model-picker',
+    ({ args }) => ({
+      apps: {
+        [pickerAppArg(args[0])]: {
+          contextLimit:
+            args[1] === 'default' ?
+              null
+            : z.coerce.number().int().positive().parse(args[1]),
+        },
+      },
+    }),
+    { arguments: 2 },
   ),
   {
     name: 'sources list',

@@ -23,7 +23,7 @@
     },
     "apps/modelbridge": {
       "name": "modelbridge-desktop",
-      "version": "0.1.15",
+      "version": "0.1.19",
       "devDependencies": {
         "@modelbridge/runtime": "workspace:*",
         "@types/react": "^18.3.18",
@@ -35,11 +35,12 @@
         "react": "^18.3.1",
         "react-dom": "^18.3.1",
         "vite": "^6.3.3",
+        "zod": "^4.1.11",
       },
     },
     "apps/modelbridge-host": {
       "name": "@modelbridge/host",
-      "version": "0.1.15",
+      "version": "0.1.19",
       "dependencies": {
         "@modelbridge/runtime": "workspace:*",
         "zod": "^4.1.11",
@@ -47,7 +48,7 @@
     },
     "packages/runtime": {
       "name": "@modelbridge/runtime",
-      "version": "0.1.15",
+      "version": "0.1.19",
       "dependencies": {
         "@hono/node-server": "^1.19.15",
         "fetch-event-stream": "^0.1.5",

@@ -15,6 +15,21 @@ export {
   type TunnelUser,
 } from './devtunnel-process'
 export {
+  listenGateway,
+  type GatewayServer,
+  type Listening,
+  type ListenOptions,
+} from './listen'
+export {
+  compareVersions,
+  fetchChecksum,
+  fetchReleaseList,
+  releasesUrl,
+  selectRelease,
+  type ReleaseAsset,
+  type UpdateFetch,
+} from './releases'
+export {
   confirmDelayMs,
   retryMinutes,
   TunnelWatchdog,

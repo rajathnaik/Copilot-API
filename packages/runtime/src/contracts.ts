@@ -17,6 +17,7 @@ export const protocolSchema = z.enum([
   'chat-completions',
 ])
 export type Protocol = z.infer<typeof protocolSchema>
+export const modelProtocolHeader = 'x-modelbridge-protocol'
 export const reasoningEffortSchema = z.enum([
   'none',
   'minimal',
@@ -69,6 +70,8 @@ export const modelSchema = z
     nativeProtocols: z.array(protocolSchema).min(1).max(3).optional(),
     // Copilot premium-request multiplier; kept out of advertised capabilities.
     premiumMultiplier: z.number().nonnegative().max(1000).optional(),
+    // Copilot's own "show in the model picker" flag (model_picker_enabled).
+    pickerEnabled: z.boolean().optional(),
   })
   .strict()
 export type Model = z.infer<typeof modelSchema>
@@ -106,6 +109,8 @@ const sharedModelIdsSchema = z
   )
 
 export const POOL_SOURCE_ID = 'pool'
+// The source of the local gateway's virtual router/<preset> models.
+export const ROUTER_SOURCE_ID = 'router'
 export const POOL_SOURCE_LABEL = 'Host Pool (Priority)'
 
 const leadingUuidPrefix =
@@ -208,7 +213,101 @@ export interface AvailableModel extends ModelCapabilities {
   premiumMultiplier?: number
   // Enabled source IDs backing a pooled model, in priority order.
   poolSourceIds?: string[]
+  // Copilot's default picker flag, carried through hosts and the pool.
+  pickerEnabled?: boolean
+  // Set by the model picker: false lists only the compact (256k) entry for
+  // large-context models, true also lists the full-context entry.
+  contextVariants?: boolean
+  // Model picker's default reasoning effort for this model.
+  defaultEffort?: ReasoningEffort
+  // The model picker pinned this model to one host instead of the pool.
+  pinned?: boolean
 }
+
+export const modelPickerEntrySchema = z
+  .object({
+    visible: z.boolean().optional(),
+    extendedContext: z.boolean().optional(),
+    effort: reasoningEffortSchema.optional(),
+    pinnedSourceId: z.string().uuid().optional(),
+  })
+  .strict()
+export type ModelPickerEntry = z.infer<typeof modelPickerEntrySchema>
+// Apps that can narrow the picker; they name themselves to the gateway, so
+// their live model lists follow the selection too.
+export const pickerApps = [
+  'codex',
+  'claude-code',
+  'vscode',
+  'hermes',
+  'openclaw',
+  'opencode',
+  'deepseek',
+] as const
+export type PickerApp = (typeof pickerApps)[number]
+// DeepSeek's terminal and desktop apps share one gateway identity.
+export function pickerAppFor(app: string): PickerApp | undefined {
+  const key = app === 'deepseek-desktop' ? 'deepseek' : app
+  return pickerApps.find((item) => item === key)
+}
+// Per-app narrowing of the picker: which picker models (canonical or router
+// IDs) an app lists, and a context limit that makes the app compact sooner.
+const appKeySchema = z.string().min(1).max(64)
+export const appModelSettingsSchema = z
+  .object({
+    models: z.array(z.string().min(1).max(512)).max(1000).optional(),
+    contextLimit: tokenLimitSchema.optional(),
+  })
+  .strict()
+export type AppModelSettings = z.infer<typeof appModelSettingsSchema>
+// Client-side model picker, keyed by canonical model ID. Models without an
+// entry follow Copilot's picker flag; `seen` marks which models are not new.
+export const modelPickerSchema = z
+  .object({
+    models: z.record(z.string().min(1).max(512), modelPickerEntrySchema),
+    seen: z.array(z.string().min(1).max(512)).max(5000).optional(),
+    apps: z.record(appKeySchema, appModelSettingsSchema).optional(),
+  })
+  .strict()
+export type ModelPickerSettings = z.infer<typeof modelPickerSchema>
+export const defaultModelPicker: ModelPickerSettings = { models: {} }
+// A null field clears that override; a null model resets it to defaults.
+export const modelPickerInputSchema = z
+  .object({
+    reset: z.boolean().optional(),
+    changes: z
+      .record(
+        z.string().min(1).max(512),
+        z
+          .object({
+            visible: z.boolean().nullable(),
+            extendedContext: z.boolean().nullable(),
+            effort: reasoningEffortSchema.nullable(),
+            pinnedSourceId: z.string().uuid().nullable(),
+          })
+          .partial()
+          .strict()
+          .nullable(),
+      )
+      .optional(),
+    // Changes one app's settings; null fields, or a null app, go back to the
+    // full picker.
+    apps: z
+      .record(
+        appKeySchema,
+        z
+          .object({
+            models: appModelSettingsSchema.shape.models.unwrap().nullable(),
+            contextLimit: tokenLimitSchema.nullable(),
+          })
+          .partial()
+          .strict()
+          .nullable(),
+      )
+      .optional(),
+  })
+  .strict()
+export type ModelPickerInput = z.infer<typeof modelPickerInputSchema>
 
 // Prefers the model's native upstream protocol so multi-API clients like
 // VS Code avoid unnecessary gateway translation.
@@ -300,6 +399,7 @@ export const stateSchema = z
     clientName: z.string().trim().min(1).max(64).optional(),
     premiumLimits: premiumLimitsSchema.optional(),
     tunnelHealth: tunnelHealthSettingsSchema.optional(),
+    modelPicker: modelPickerSchema.optional(),
     sources: z.array(sourceSchema),
   })
   .strict()

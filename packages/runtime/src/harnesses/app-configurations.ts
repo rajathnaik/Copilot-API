@@ -1,127 +1,63 @@
 import fs from 'node:fs'
 import os from 'node:os'
-import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import {
-  applyEdits,
-  modify,
-  parse as parseJsonc,
-  parseTree,
-  type Node as JsonNode,
-  type ParseError,
-} from 'jsonc-parser'
-import JSON5 from 'json5'
-import { isScalar, parseDocument, visit } from 'yaml'
+import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import type { AvailableModel, Credentials, Protocol } from '../contracts'
+import { type AvailableModel, type Credentials } from '../contracts'
 import { atomicWrite, readOptional } from '../credentials/vault'
 import { hash } from './codex-config'
-import {
-  COMPACT_CONTEXT_WINDOW,
-  expandContextVariants,
-  resolveContextVariant,
-} from './context-variants'
+import { resolveContextVariant } from './context-variants'
 import {
   claudeAuthOverrides,
   claudeFamilies,
   claudeHelperCommand,
-  claudeModelPicker,
   claudeModelRoute,
   claudeProviderSwitches,
-  isClaude1mModel,
-  stripClaudeModelSuffix,
   type ClaudeCredentialHelper,
 } from './claude-config'
+import { deepseekCredential, writeDeepseekCredential } from './deepseek-config'
+import { vscodeConfigPath } from './vscode-config'
+import {
+  type KeyPath,
+  type Entry,
+  type Format,
+  isRecord,
+  get,
+  stableObjectOrder,
+  setPath,
+  previewText,
+} from './config-formats'
+import {
+  type ConfigurableApp,
+  appNames,
+  claudeLegacyPaths,
+  claudeHelperLegacyPaths,
+  servableForApp,
+  hermesProviders,
+  hermesProviderFor,
+  hermesLegacyPaths,
+  expandedForApp,
+  claudeFamilyRoute,
+  claudeLimits,
+  catalogIdsFromList,
+  definitions,
+} from './app-definitions'
 export { claudeHelperCommand } from './claude-config'
 export type { ClaudeCredentialHelper } from './claude-config'
-import {
-  deepseekCredential,
-  deepseekEntries,
-  deepseekFiles,
-  deepseekPatchFormat,
-  deepseekPaths,
-  deepseekReference,
-  writeDeepseekCredential,
-  type DeepSeekProfile,
-} from './deepseek-config'
-import {
-  vscodeConfigPath,
-  vscodeModelsFormat,
-  vscodeProviderEntry,
-} from './vscode-config'
 export {
   preferredVsCodeProtocol,
   vscodeConfigPath,
   vscodeEditionFolder,
 } from './vscode-config'
 export type { VsCodeEdition } from './vscode-config'
+export {
+  appProtocols,
+  configurableApps,
+  configurableAppSchema,
+  type ConfigurableApp,
+} from './app-definitions'
+export { redactSecrets } from './config-formats'
 
-export const configurableApps = [
-  'claude-code',
-  'vscode',
-  'hermes',
-  'openclaw',
-  'opencode',
-  'deepseek',
-  'deepseek-desktop',
-] as const
-export type ConfigurableApp = (typeof configurableApps)[number]
-export const configurableAppSchema = z.enum(configurableApps)
-
-export const appProtocols: Record<ConfigurableApp, Protocol> = {
-  'claude-code': 'messages',
-  vscode: 'chat-completions',
-  hermes: 'chat-completions',
-  openclaw: 'chat-completions',
-  opencode: 'chat-completions',
-  deepseek: 'chat-completions',
-  'deepseek-desktop': 'chat-completions',
-}
-
-const appNames: Record<ConfigurableApp, string> = {
-  'claude-code': 'Claude Code',
-  vscode: 'VS Code',
-  hermes: 'Hermes Agent',
-  openclaw: 'OpenClaw',
-  opencode: 'OpenCode',
-  deepseek: 'DeepSeek Harness (Web)',
-  'deepseek-desktop': 'DeepSeek Harness (Desktop)',
-}
-
-const PROVIDER = 'modelbridge'
-const APP_HEADER = 'x-modelbridge-app'
-const claudeLegacyPaths = [
-  'ANTHROPIC_BASE_URL',
-  'ANTHROPIC_AUTH_TOKEN',
-  'ANTHROPIC_API_KEY',
-  'ANTHROPIC_MODEL',
-  'ANTHROPIC_DEFAULT_OPUS_MODEL',
-  'ANTHROPIC_DEFAULT_SONNET_MODEL',
-  'ANTHROPIC_DEFAULT_HAIKU_MODEL',
-  'ANTHROPIC_CUSTOM_HEADERS',
-].map((name) => ['env', name])
-
-const claudeHelperLegacyPaths: KeyPath[] = [
-  ['apiKeyHelper'],
-  ...[
-    'ANTHROPIC_BASE_URL',
-    'ANTHROPIC_AUTH_TOKEN',
-    'ANTHROPIC_API_KEY',
-    'ANTHROPIC_MODEL',
-    'ANTHROPIC_DEFAULT_OPUS_MODEL',
-    'ANTHROPIC_DEFAULT_SONNET_MODEL',
-    'ANTHROPIC_DEFAULT_HAIKU_MODEL',
-    'ANTHROPIC_DEFAULT_FABLE_MODEL',
-    'ANTHROPIC_CUSTOM_HEADERS',
-    'CLAUDE_CODE_MAX_CONTEXT_TOKENS',
-    'CLAUDE_CODE_MAX_OUTPUT_TOKENS',
-    ...claudeProviderSwitches,
-    ...claudeAuthOverrides,
-  ].map((name) => ['env', name]),
-]
-
-type KeyPath = string[]
-type Entry = { path: KeyPath; value: unknown }
 const originalSchema = z.object({
   path: z.array(z.string()).min(1),
   present: z.boolean(),
@@ -152,6 +88,13 @@ const savedSchema = z.object({
 })
 type Saved = z.infer<typeof savedSchema>
 
+const hermesCompatibilitySchema = z.object({
+  state: z.enum(['verified', 'unverified', 'needs-update']),
+  version: z.string().nullable(),
+  message: z.string().nullable(),
+})
+type HermesCompatibility = z.infer<typeof hermesCompatibilitySchema>
+
 export interface AppConfigurationStatus {
   app: ConfigurableApp
   configPath: string
@@ -171,6 +114,9 @@ export interface AppConfigurationStatus {
   pathsStale?: boolean
   canRestore: boolean
   model: string | null
+  hermesCompatibility?: HermesCompatibility
+  // The model ModelBridge set as the app's default when it was applied.
+  appliedModel?: string | null
   appliedAt: string | null
   error: string | null
 }
@@ -202,168 +148,19 @@ export interface ClaudeConfigurationIntegration {
   origin: () => string
 }
 
+export interface HermesConfigurationIntegration {
+  configure(
+    model: string,
+    provider: string,
+    configPath: string,
+  ): Promise<{ version: string | null }>
+}
+
 export interface VsCodeConfigurationIntegration {
   configPath: () => string | null
   verify: () => Promise<void>
   models: () => AvailableModel[]
   origin: () => string
-}
-
-interface Format {
-  read(text: string): unknown
-  set(text: string, path: KeyPath, value: unknown): string
-  preview?(text: string, key?: string): string
-  // Saving rewrites the whole file, dropping comments and formatting.
-  lossy(text: string): boolean
-}
-
-interface Definition {
-  configPath(env: NodeJS.ProcessEnv, home: string): string
-  credential?(
-    env: NodeJS.ProcessEnv,
-    home: string,
-  ): {
-    file: string
-    reference: string
-  }
-  format: Format
-  paths: KeyPath[]
-  entries(model: AvailableModel, options: AppConfigureOptions): Entry[]
-  model(value: unknown): string | null
-  // Extracts the model IDs written into the provider catalog, when the app stores one.
-  catalogModels?(value: unknown): string[]
-  changes: string[]
-}
-
-const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === 'object' && value !== null && !Array.isArray(value)
-
-function get(value: unknown, keys: KeyPath): unknown {
-  let current = value
-  for (const key of keys) {
-    if (!isRecord(current) || !Object.hasOwn(current, key)) return undefined
-    current = current[key]
-  }
-  return current
-}
-
-function setObject(
-  target: Record<string, unknown>,
-  keys: KeyPath,
-  value: unknown,
-) {
-  let current = target
-  for (const key of keys.slice(0, -1)) {
-    const next = current[key]
-    if (!isRecord(next)) current[key] = {}
-    current = current[key] as Record<string, unknown>
-  }
-  const last = keys[keys.length - 1]
-  if (value === undefined) delete current[last]
-  else current[last] = value
-}
-
-const eol = (text: string) => (text.includes('\r\n') ? '\r\n' : '\n')
-
-function strictJsonc(text: string): { value: unknown } | null {
-  const errors: ParseError[] = []
-  const value: unknown = parseJsonc(text, errors, { allowTrailingComma: true })
-  return errors.length ? null : { value }
-}
-
-function jsoncSet(text: string, keys: KeyPath, value: unknown) {
-  const base = text.trim() ? text : `{}${eol(text)}`
-  const edits = modify(base, keys, value, {
-    formattingOptions: { insertSpaces: true, tabSize: 2, eol: eol(text) },
-  })
-  return applyEdits(base, edits)
-}
-
-const jsonFormat: Format = {
-  read(text) {
-    if (!text.trim()) return {}
-    const parsed = strictJsonc(text)
-    if (!parsed) throw new Error('The file is not valid JSON.')
-    return parsed.value
-  },
-  set: jsoncSet,
-  preview: jsonPreview,
-  lossy: () => false,
-}
-
-const json5Format: Format = {
-  read(text) {
-    if (!text.trim()) return {}
-    const parsed = strictJsonc(text)
-    if (parsed) return parsed.value
-    try {
-      return JSON5.parse(text)
-    } catch {
-      throw new Error('The file is not valid JSON5.')
-    }
-  },
-  set(text, keys, value) {
-    if (!text.trim() || strictJsonc(text)) return jsoncSet(text, keys, value)
-    const data: unknown = JSON5.parse(text)
-    if (!isRecord(data)) throw new Error('The file must contain an object.')
-    setObject(data, keys, value)
-    return `${JSON.stringify(data, null, 2)}${eol(text)}`
-  },
-  preview(text, key) {
-    if (!text.trim() || strictJsonc(text)) return jsonPreview(text, key)
-    const value: unknown = JSON5.parse(text)
-    return JSON.stringify(redactedValue(value, key), null, 2)
-  },
-  lossy: (text) => !!text.trim() && !strictJsonc(text),
-}
-
-const yamlFormat: Format = {
-  read(text) {
-    const document = parseDocument(text)
-    const [error] = document.errors
-    if (error) throw new Error(`The file is not valid YAML (${error.code}).`)
-    return (document.toJS() as unknown) ?? {}
-  },
-  set(text, keys, value) {
-    const document = parseDocument(text)
-    if (value === undefined) document.deleteIn(keys)
-    else document.setIn(keys, document.createNode(value))
-    const output = document.toString()
-    return eol(text) === '\r\n' ? output.replace(/\r?\n/gu, '\r\n') : output
-  },
-  preview(text, key) {
-    const document = parseDocument(text)
-    visit(document, {
-      Pair(_name, pair) {
-        if (
-          isScalar(pair.key)
-          && typeof pair.key.value === 'string'
-          && sensitiveSetting.test(pair.key.value)
-        )
-          pair.value = document.createNode(
-            secretMask(isScalar(pair.value) ? pair.value.value : null, key),
-          )
-      },
-    })
-    return document.toString()
-  },
-  lossy: () => false,
-}
-
-// Sets one key path, replacing any non-object parent so the edit cannot fail.
-function setPath(format: Format, text: string, keys: KeyPath, value: unknown) {
-  const current = format.read(text)
-  if (value === undefined && get(current, keys) === undefined) return text
-  let next = text
-  for (let depth = 1; depth < keys.length; depth++) {
-    const parent = get(current, keys.slice(0, depth))
-    if (parent === undefined) break
-    if (!isRecord(parent)) {
-      next = format.set(next, keys.slice(0, depth), {})
-      break
-    }
-  }
-  return format.set(next, keys, value)
 }
 
 function originalsFor(value: unknown, entries: Entry[]): Original[] {
@@ -396,488 +193,6 @@ function originalsFor(value: unknown, entries: Entry[]): Original[] {
     )
   }
   return originals
-}
-
-const byVersion = (left: AvailableModel, right: AvailableModel) =>
-  right.id.localeCompare(left.id, undefined, { numeric: true })
-
-const servable = (models: AvailableModel[], protocol: Protocol) =>
-  models.filter((model) => model.protocols.includes(protocol))
-
-const servableForApp = (app: ConfigurableApp, models: AvailableModel[]) =>
-  app === 'vscode' ?
-    models.filter((model) => model.protocols.length > 0)
-  : servable(models, appProtocols[app])
-
-const expandedForApp = (app: ConfigurableApp, models: AvailableModel[]) =>
-  expandContextVariants(servableForApp(app, models))
-
-// Prefers a compact same-source model of the given family, newest first.
-function claudeFamilyModel(
-  selected: AvailableModel,
-  models: AvailableModel[],
-  word: string,
-): AvailableModel {
-  if (selected.id.toLowerCase().includes(word)) return selected
-  const baseIds = new Set(models.map((item) => item.id))
-  const candidates = expandedForApp('claude-code', models)
-    .filter(
-      (item) =>
-        baseIds.has(item.id)
-        && item.sourceId === selected.sourceId
-        && item.id.toLowerCase().includes(word),
-    )
-    .sort(byVersion)
-  return candidates[0] ?? selected
-}
-
-const claudeFamilyRoute = (
-  selected: AvailableModel,
-  models: AvailableModel[],
-  word: string,
-) => claudeModelRoute(claudeFamilyModel(selected, models, word))
-
-function claudeLimits(selected: AvailableModel, models: AvailableModel[]) {
-  const routes = [
-    selected,
-    ...claudeFamilies.map((word) => claudeFamilyModel(selected, models, word)),
-  ]
-  // Non-[1m] routes use CLAUDE_CODE_MAX_CONTEXT_TOKENS directly, while [1m]
-  // routes get a 1M context window in Claude Code.
-  const compactContexts = routes
-    .filter((item) => !isClaude1mModel(item))
-    .map((item) => item.contextWindow ?? 200_000)
-  const context =
-    compactContexts.length > 0 ?
-      Math.min(...compactContexts)
-    : Math.min(selected.contextWindow ?? 200_000, COMPACT_CONTEXT_WINDOW)
-  return {
-    context: String(context),
-    output: String(
-      Math.min(...routes.map((item) => item.maxOutputTokens ?? 8_192)),
-    ),
-  }
-}
-
-const catalogIdsFromList = (list: unknown): string[] =>
-  Array.isArray(list) ?
-    list.flatMap((item) =>
-      typeof item === 'string' ? [item]
-      : isRecord(item) && typeof item.id === 'string' ? [item.id]
-      : [],
-    )
-  : []
-
-function deepseekDefinition(profile: DeepSeekProfile): Definition {
-  return {
-    configPath: (env, home) => deepseekFiles(env, home, profile).settings,
-    credential: (env, home) => deepseekFiles(env, home, profile).credentials,
-    format: deepseekPatchFormat,
-    paths: deepseekPaths,
-    entries: (model, { models, origin }) =>
-      deepseekEntries(
-        model,
-        expandedForApp(
-          profile === 'web' ? 'deepseek' : 'deepseek-desktop',
-          models,
-        ),
-        origin,
-        deepseekReference(profile),
-      ),
-    model: (value) => {
-      const model = get(value, ['agent-default-model', 'config', 'model'])
-      return typeof model === 'string' ? model : null
-    },
-    catalogModels: (value) =>
-      catalogIdsFromList(
-        get(value, ['llm-pi-ai', 'config', 'providers', PROVIDER, 'models']),
-      ),
-    changes: [
-      'Adds the ModelBridge provider to this DeepSeek Harness profile and selects the exact model ID as its default for new sessions.',
-      'Keeps existing DeepSeek sign-in, other providers and other profile settings unchanged.',
-    ],
-  }
-}
-
-const definitions: Record<ConfigurableApp, Definition> = {
-  'claude-code': {
-    configPath: (env, home) =>
-      path.join(
-        env.CLAUDE_CONFIG_DIR || path.join(home, '.claude'),
-        'settings.json',
-      ),
-    format: jsonFormat,
-    paths: [['modelPicker'], ...claudeHelperLegacyPaths],
-    entries: (model, { models, origin, key, claudeHelper }) => [
-      {
-        path: ['modelPicker'],
-        value: claudeModelPicker(model, expandedForApp('claude-code', models)),
-      },
-      {
-        path: ['apiKeyHelper'],
-        value: claudeHelper ? claudeHelperCommand(claudeHelper) : undefined,
-      },
-      { path: ['env', 'ANTHROPIC_BASE_URL'], value: origin },
-      { path: ['env', 'ANTHROPIC_AUTH_TOKEN'], value: claudeHelper ? '' : key },
-      {
-        path: ['env', 'ANTHROPIC_API_KEY'],
-        value: claudeHelper ? '' : undefined,
-      },
-      ...(claudeHelper ?
-        [
-          ...claudeAuthOverrides
-            .filter(
-              (name) =>
-                name !== 'ANTHROPIC_AUTH_TOKEN' && name !== 'ANTHROPIC_API_KEY',
-            )
-            .map((name) => ({ path: ['env', name], value: '' })),
-          ...claudeProviderSwitches.map((name) => ({
-            path: ['env', name],
-            value: '0',
-          })),
-          {
-            path: ['env', 'CLAUDE_CODE_MAX_CONTEXT_TOKENS'],
-            value: claudeLimits(model, models).context,
-          },
-          {
-            path: ['env', 'ANTHROPIC_DEFAULT_FABLE_MODEL'],
-            value: claudeFamilyRoute(model, models, 'fable'),
-          },
-          {
-            path: ['env', 'CLAUDE_CODE_MAX_OUTPUT_TOKENS'],
-            value: claudeLimits(model, models).output,
-          },
-        ]
-      : []),
-      { path: ['env', 'ANTHROPIC_MODEL'], value: claudeModelRoute(model) },
-      {
-        path: ['env', 'ANTHROPIC_DEFAULT_OPUS_MODEL'],
-        value: claudeFamilyRoute(model, models, 'opus'),
-      },
-      {
-        path: ['env', 'ANTHROPIC_DEFAULT_SONNET_MODEL'],
-        value: claudeFamilyRoute(model, models, 'sonnet'),
-      },
-      {
-        path: ['env', 'ANTHROPIC_DEFAULT_HAIKU_MODEL'],
-        value: claudeFamilyRoute(model, models, 'haiku'),
-      },
-      {
-        path: ['env', 'ANTHROPIC_CUSTOM_HEADERS'],
-        value: `${APP_HEADER}: claude-code`,
-      },
-    ],
-    model: (value) => {
-      const model = get(value, ['env', 'ANTHROPIC_MODEL'])
-      return typeof model === 'string' ? stripClaudeModelSuffix(model) : null
-    },
-    catalogModels: (value) => {
-      const options = get(value, ['modelPicker', 'options'])
-      return Array.isArray(options) ?
-          options.flatMap((item) =>
-            isRecord(item) && typeof item.model === 'string' ?
-              [stripClaudeModelSuffix(item.model)]
-            : [],
-          )
-        : []
-    },
-    changes: [
-      'env.ANTHROPIC_BASE_URL points Claude Code at the local ModelBridge gateway.',
-      "Uses only this machine's local credential. With the desktop helper, apiKeyHelper retrieves it on demand without embedding a fixed key.",
-      'modelPicker lists every available ModelBridge model in /model, including compact (256k) and full-context variants when advertised. env.ANTHROPIC_MODEL and the family aliases select explicit routes on the same source; Haiku also runs background tasks.',
-      'With helper authentication, competing credentials, deprecated background model overrides and cloud-provider switches are disabled in settings. Restore puts their previous values back.',
-      'Other settings, permissions, hooks, MCP servers and saved sign-ins stay untouched. User settings env values override shell values; project, managed or command-line settings may override this configuration. Restart Claude Code to apply.',
-    ],
-  },
-  vscode: {
-    configPath: (env, home) => vscodeConfigPath(env, home, 'stable'),
-    format: vscodeModelsFormat,
-    paths: [['modelbridge']],
-    entries: (model, { models, origin, key }) => [
-      {
-        path: ['modelbridge'],
-        value: vscodeProviderEntry(
-          model,
-          expandedForApp('vscode', models),
-          origin,
-          key,
-        ),
-      },
-    ],
-    model: (value) => {
-      const ids = catalogIdsFromList(get(value, ['modelbridge', 'models']))
-      return ids[0] ?? null
-    },
-    catalogModels: (value) =>
-      catalogIdsFromList(get(value, ['modelbridge', 'models'])),
-    changes: [
-      'Adds a ModelBridge Custom Endpoint provider to VS Code chatLanguageModels.json with every available model (including compact 256k and full-context variants when advertised) routed to its best native API (/v1/responses, /v1/messages or /v1/chat/completions).',
-      "Sends this machine's 127.0.0.1-only key as an x-api-key request header (VS Code reserves apiKey for its own secret storage) and sets statefulResponses: false on Responses models for stateless gateway compatibility.",
-      'Places the selected model first in the ModelBridge provider list; pick it from the VS Code Chat model picker after applying.',
-      'Preserves other BYOK providers, comments and settings.json untouched. Restore removes only the ModelBridge provider entry.',
-    ],
-  },
-  hermes: {
-    configPath: (env, home) => {
-      const base =
-        env.HERMES_HOME
-        || (process.platform === 'win32' ?
-          path.join(
-            env.LOCALAPPDATA?.trim() || path.join(home, 'AppData', 'Local'),
-            'hermes',
-          )
-        : path.join(home, '.hermes'))
-      return path.join(base, 'config.yaml')
-    },
-    format: yamlFormat,
-    paths: [['providers', PROVIDER], ['model']],
-    entries: (model, { models, origin, key }) => [
-      {
-        path: ['providers', PROVIDER],
-        value: {
-          name: 'ModelBridge',
-          api: `${origin}/v1`,
-          api_key: key,
-          transport: 'chat_completions',
-          default_model: model.id,
-          discover_models: false,
-          models: expandedForApp('hermes', models).map((item) => item.id),
-          extra_headers: { [APP_HEADER]: 'hermes' },
-        },
-      },
-      {
-        path: ['model'],
-        value: { default: model.id, provider: `custom:${PROVIDER}` },
-      },
-    ],
-    model: (value) => {
-      const model = get(value, ['model'])
-      if (typeof model === 'string') return model
-      const name = get(model, ['default'])
-      return typeof name === 'string' ? name : null
-    },
-    catalogModels: (value) =>
-      catalogIdsFromList(get(value, ['providers', PROVIDER, 'models'])),
-    changes: [
-      'providers.modelbridge adds ModelBridge as a Chat Completions provider at the local gateway, listing every available model.',
-      'Its api_key is this machine’s local key, which only works on 127.0.0.1. Your remote host key is never written.',
-      'model is replaced so Hermes defaults to custom:modelbridge and the chosen model. Restore puts your previous model block back.',
-      'Other settings and ~/.hermes/.env stay untouched. Start a new Hermes session to apply.',
-    ],
-  },
-  openclaw: {
-    configPath: (env, home) =>
-      env.OPENCLAW_CONFIG_PATH
-      || path.join(
-        env.OPENCLAW_STATE_DIR
-          || path.join(env.OPENCLAW_HOME || home, '.openclaw'),
-        'openclaw.json',
-      ),
-    format: json5Format,
-    paths: [
-      ['models', 'providers', PROVIDER],
-      ['agents', 'defaults', 'model', 'primary'],
-    ],
-    entries: (model, { models, origin, key }) => [
-      {
-        path: ['models', 'providers', PROVIDER],
-        value: {
-          baseUrl: `${origin}/v1`,
-          apiKey: key,
-          api: 'openai-completions',
-          headers: { [APP_HEADER]: 'openclaw' },
-          models: expandedForApp('openclaw', models).map((item) => ({
-            id: item.id,
-            name: `${item.name} (${item.sourceLabel})`,
-            reasoning: !!item.reasoningEfforts?.length,
-            input: item.inputModalities ?? ['text'],
-            cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
-            ...(item.contextWindow ?
-              { contextWindow: item.contextWindow }
-            : {}),
-            ...(item.maxOutputTokens ?
-              { maxTokens: item.maxOutputTokens }
-            : {}),
-          })),
-        },
-      },
-      {
-        path: ['agents', 'defaults', 'model', 'primary'],
-        value: `${PROVIDER}/${model.id}`,
-      },
-    ],
-    model: (value) => {
-      const model = get(value, ['agents', 'defaults', 'model'])
-      if (typeof model === 'string') return model
-      const primary = get(model, ['primary'])
-      return typeof primary === 'string' ? primary : null
-    },
-    catalogModels: (value) =>
-      catalogIdsFromList(
-        get(value, ['models', 'providers', PROVIDER, 'models']),
-      ),
-    changes: [
-      'models.providers.modelbridge adds ModelBridge as an OpenAI-compatible provider at the local gateway, listing every available model.',
-      'Its apiKey is this machine’s local key, which only works on 127.0.0.1. Your remote host key is never written.',
-      'agents.defaults.model.primary makes the chosen model the default for new agent sessions.',
-      'Other providers and settings stay untouched. Restart the OpenClaw gateway to apply.',
-    ],
-  },
-  opencode: {
-    configPath: (env, home) => {
-      const directory = path.resolve(
-        env.OPENCODE_CONFIG_DIR
-          || path.join(
-            env.XDG_CONFIG_HOME || path.join(home, '.config'),
-            'opencode',
-          ),
-      )
-      const jsonc = path.join(directory, 'opencode.jsonc')
-      const json = path.join(directory, 'opencode.json')
-      return fs.existsSync(jsonc) || !fs.existsSync(json) ? jsonc : json
-    },
-    format: jsonFormat,
-    paths: [['providers', PROVIDER], ['model']],
-    entries: (model, { models, origin, key }) => [
-      {
-        path: ['providers', PROVIDER],
-        value: {
-          name: 'ModelBridge',
-          package: '@opencode/ai/providers/openai-compatible',
-          settings: {
-            baseURL: `${origin}/v1`,
-            apiKey: key,
-            transport: 'http',
-            encoding: 'none',
-            timeout: false,
-            headerTimeout: 300_000,
-            chunkTimeout: 330_000,
-          },
-          headers: { [APP_HEADER]: 'opencode' },
-          compatibility: {
-            maxTokensField: 'max_tokens',
-            reasoningField: 'reasoning_content',
-            requireReasoning: false,
-          },
-          models: Object.fromEntries(
-            expandedForApp('opencode', models).map((item) => [
-              item.id,
-              {
-                modelID: item.id,
-                name: `${item.name} (${item.sourceLabel})`,
-                capabilities: {
-                  ...(item.supportsTools !== undefined && {
-                    tools: item.supportsTools,
-                  }),
-                  input: item.inputModalities ?? ['text'],
-                  output: ['text'],
-                  ...(item.reasoningEfforts !== undefined && {
-                    reasoning:
-                      (
-                        item.reasoningEfforts.some(
-                          (effort) => effort !== 'none',
-                        )
-                      ) ?
-                        {
-                          supported: true,
-                          toggle: item.reasoningEfforts.includes('none'),
-                          effort: item.reasoningEfforts.filter(
-                            (effort) => effort !== 'none',
-                          ),
-                        }
-                      : { supported: false },
-                  }),
-                },
-                limit: {
-                  context: item.contextWindow ?? 32_000,
-                  output: item.maxOutputTokens ?? 8192,
-                },
-              },
-            ]),
-          ),
-        },
-      },
-      { path: ['model'], value: `${PROVIDER}/${model.id}` },
-    ],
-    model: (value) => {
-      const model = get(value, ['model'])
-      return typeof model === 'string' ? model : null
-    },
-    catalogModels: (value) => {
-      const configured = get(value, ['providers', PROVIDER, 'models'])
-      return isRecord(configured) ? Object.keys(configured) : []
-    },
-    changes: [
-      'Adds an OpenCode 2.x ModelBridge provider at the local gateway and selects the exact model as the default.',
-      "Stores only this machine's local key. Existing provider sign-ins, other providers and unrelated settings remain unchanged.",
-      'Uses advertised model capabilities and limits; unknown limits are capped at 32,000 context tokens and 8,192 output tokens.',
-      'Restart the local OpenCode server and start a new session. Project, managed or command-line settings may override this user configuration.',
-    ],
-  },
-  deepseek: deepseekDefinition('web'),
-  'deepseek-desktop': deepseekDefinition('desktop'),
-}
-
-const LOCAL_KEY = '<modelbridge-local-key>'
-const sensitiveSetting =
-  /(?:api[_-]?key|auth[_-]?token|access[_-]?token|refresh[_-]?token|bearer[_-]?token|secret|password|authorization|headers)$/iu
-const secretMask = (value: unknown, key?: string) =>
-  key !== undefined && value === key ? LOCAL_KEY : '••••••••'
-
-function redactedValue(value: unknown, key?: string): unknown {
-  if (Array.isArray(value))
-    return value.map((item: unknown) => redactedValue(item, key))
-  if (!isRecord(value)) return value
-  return Object.fromEntries(
-    Object.entries(value).map(([name, field]) => [
-      name,
-      sensitiveSetting.test(name) ?
-        secretMask(field, key)
-      : redactedValue(field, key),
-    ]),
-  )
-}
-
-function jsonPreview(text: string, key?: string): string {
-  const edits: Array<{ start: number; length: number; content: string }> = []
-  const walk = (node: JsonNode) => {
-    if (node.type === 'property') {
-      const name: unknown = node.children?.[0]?.value
-      const value = node.children?.[1]
-      if (typeof name === 'string' && sensitiveSetting.test(name) && value) {
-        edits.push({
-          start: value.offset,
-          length: value.length,
-          content: JSON.stringify(secretMask(value.value as unknown, key)),
-        })
-        return
-      }
-    }
-    for (const child of node.children ?? []) walk(child)
-  }
-  const tree = parseTree(text, [], { allowTrailingComma: true })
-  if (tree) walk(tree)
-  for (const edit of edits.sort((left, right) => right.start - left.start))
-    text =
-      text.slice(0, edit.start)
-      + edit.content
-      + text.slice(edit.start + edit.length)
-  return text
-}
-
-const SECRET =
-  /((?:api_?key|auth_?token|secret|password|authorization)["']?\s*[:=]\s*["']?)([^"'\s,}]+)/giu
-
-export function redactSecrets(text: string, key?: string) {
-  const masked = key ? text.split(key).join(LOCAL_KEY) : text
-  return masked.replace(SECRET, (_, prefix: string, value: string) =>
-    value === LOCAL_KEY ? `${prefix}${value}` : `${prefix}••••••••`,
-  )
-}
-
-function previewText(format: Format, text: string | null, key?: string) {
-  const value = text ?? ''
-  return redactSecrets(format.preview?.(value, key) ?? value, key)
 }
 
 interface FileChange {
@@ -942,6 +257,54 @@ function writePrepared(prepared: Prepared) {
   }
 }
 
+function rollbackManagedSettings(
+  format: Format,
+  paths: KeyPath[],
+  before: string | null,
+  current: string | null,
+  expected: string | null,
+  originals: Original[],
+): string | null {
+  if (current === null) return before
+  const originalValue = format.read(before ?? '')
+  const currentValue = format.read(current)
+  const expectedValue = format.read(expected ?? '')
+  for (const keys of paths) {
+    const actual = get(currentValue, keys)
+    if (
+      !isDeepStrictEqual(actual, get(originalValue, keys))
+      && !isDeepStrictEqual(actual, get(expectedValue, keys))
+    )
+      throw new Error(
+        `Hermes settings at ${keys.join('.')} changed during the compatibility check.`,
+      )
+  }
+  let restored = current
+  for (const original of [...originals].sort(
+    (left, right) => right.path.length - left.path.length,
+  )) {
+    if (original.container) {
+      const currentContainer = get(format.read(restored), original.path)
+      if (
+        isRecord(currentContainer)
+        && Object.keys(currentContainer).length === 0
+      )
+        restored = setPath(format, restored, original.path, undefined)
+    } else {
+      restored = setPath(
+        format,
+        restored,
+        original.path,
+        original.present ? original.value : undefined,
+      )
+    }
+  }
+  const restoredValue = format.read(restored)
+  return isRecord(restoredValue) && Object.keys(restoredValue).length === 0 ?
+      null
+    : restored
+}
+
 export class AppConfigurations {
   private readonly previews = new Map<string, Prepared>()
   private writing = false
@@ -952,6 +315,7 @@ export class AppConfigurations {
     private readonly home: string = os.homedir(),
     private readonly claude?: ClaudeConfigurationIntegration,
     private readonly vscode?: VsCodeConfigurationIntegration,
+    private readonly hermes?: HermesConfigurationIntegration,
   ) {}
 
   configPath(app: ConfigurableApp): string {
@@ -974,6 +338,26 @@ export class AppConfigurations {
 
   private vaultId(app: ConfigurableApp, file: string) {
     return `app-configuration-${app}-${hash(file)}`
+  }
+
+  private compatibilityId(file: string) {
+    return `app-compatibility-hermes-${hash(file)}`
+  }
+
+  private hermesCompatibility(file: string): HermesCompatibility | undefined {
+    const id = this.compatibilityId(file)
+    try {
+      return hermesCompatibilitySchema.parse(
+        JSON.parse(this.credentials.get(id)),
+      )
+    } catch (error) {
+      if (
+        error instanceof Error
+        && error.message === 'No saved credential exists for this source.'
+      )
+        return undefined
+      throw error
+    }
   }
 
   canRestore(app: ConfigurableApp): boolean {
@@ -1001,9 +385,10 @@ export class AppConfigurations {
     value: unknown,
     credential?: string | null,
   ) {
-    const fields = definitions[app].paths.map(
-      (keys) => get(value, keys) ?? null,
-    )
+    const fields = definitions[app].paths.map((keys) => {
+      const field = get(value, keys) ?? null
+      return app === 'hermes' ? stableObjectOrder(field) : field
+    })
     if (credential !== undefined) fields.push(credential)
     return hash(JSON.stringify(fields))
   }
@@ -1016,6 +401,11 @@ export class AppConfigurations {
   ) {
     if (this.fingerprint(app, value, credential) === applied.fingerprint)
       return true
+    const legacyHash = (paths: KeyPath[]) =>
+      hash(JSON.stringify(paths.map((keys) => get(value, keys) ?? null)))
+    // Hermes setups before per-API providers owned only providers.modelbridge.
+    if (app === 'hermes')
+      return legacyHash(hermesLegacyPaths) === applied.fingerprint
     if (app !== 'claude-code') return false
     // Older Claude setups owned fewer paths (fixed-key before helper setup,
     // and 0.1.12 helper/fixed-key setup before modelPicker was added).
@@ -1023,11 +413,7 @@ export class AppConfigurations {
       ...(!applied.helper ? [claudeLegacyPaths] : []),
       claudeHelperLegacyPaths,
     ]
-    return legacy.some(
-      (paths) =>
-        hash(JSON.stringify(paths.map((keys) => get(value, keys) ?? null)))
-        === applied.fingerprint,
-    )
+    return legacy.some((paths) => legacyHash(paths) === applied.fingerprint)
   }
 
   private credentialFile(app: ConfigurableApp) {
@@ -1054,7 +440,10 @@ export class AppConfigurations {
       configPath,
       exists: text !== null,
       canRestore: !!saved,
+      appliedModel: saved?.applied?.model ?? null,
       appliedAt: saved?.applied?.at ?? null,
+      hermesCompatibility:
+        app === 'hermes' ? this.hermesCompatibility(configPath) : undefined,
       pathsStale:
         (app === 'claude-code'
           && !!saved?.applied
@@ -1108,6 +497,21 @@ export class AppConfigurations {
           (id) => !expectedSet.has(id),
         ).length
         catalogStale = catalogAdded > 0 || catalogRemoved > 0
+      }
+      if (app === 'hermes' && !catalogStale) {
+        // Same IDs can still sit under the wrong per-API provider, e.g. a
+        // setup written before Claude and GPT models got native transports.
+        const expanded = expandedForApp(app, models)
+        catalogStale = hermesProviders.some((provider) => {
+          const written = catalogIdsFromList(
+            get(value, ['providers', provider.key, 'models']),
+          ).sort()
+          const expected = expanded
+            .filter((item) => hermesProviderFor(item).key === provider.key)
+            .map((item) => item.id)
+            .sort()
+          return JSON.stringify(written) !== JSON.stringify(expected)
+        })
       }
       if (app === 'claude-code' && appliedModel) {
         const limits = claudeLimits(appliedModel, models)
@@ -1499,6 +903,8 @@ export class AppConfigurations {
       if (action === 'restore') {
         writePrepared(prepared)
         await this.credentials.remove(vaultId)
+        if (app === 'hermes')
+          await this.credentials.remove(this.compatibilityId(prepared.file))
       } else {
         verifyFile(prepared)
         if (prepared.credential) verifyFile(prepared.credential)
@@ -1517,9 +923,96 @@ export class AppConfigurations {
           credential: saved?.credential ?? prepared.credential?.original,
           applied: saved?.applied ?? null,
         }
+        let hermesProvider: string | undefined
+        if (app === 'hermes' && this.hermes) {
+          const modelBlock = get(
+            definitions.hermes.format.read(prepared.content ?? ''),
+            ['model'],
+          )
+          const provider = get(modelBlock, ['provider'])
+          if (typeof provider !== 'string')
+            throw new Error(
+              'Hermes model provider is missing from the prepared configuration.',
+            )
+          hermesProvider = provider
+        }
         // Originals are saved before writing so a crash never loses them.
+        const previousSavedText = this.savedText(app, prepared.file)
         await this.credentials.set(vaultId, JSON.stringify(next))
         writePrepared(prepared)
+        let hermesCompatibility: HermesCompatibility | undefined
+        if (app === 'hermes' && this.hermes && hermesProvider) {
+          try {
+            const checked = await this.hermes.configure(
+              prepared.model,
+              hermesProvider,
+              prepared.file,
+            )
+            const actual = definitions.hermes.format.read(
+              readOptional(prepared.file) ?? '',
+            )
+            const expected = definitions.hermes.format.read(
+              prepared.content ?? '',
+            )
+            if (
+              !definitions.hermes.paths.every((keys) =>
+                isDeepStrictEqual(get(actual, keys), get(expected, keys)),
+              )
+            )
+              throw new Error(
+                'Hermes changed ModelBridge-managed settings during compatibility validation.',
+              )
+            hermesCompatibility =
+              checked.version ?
+                {
+                  state: 'verified',
+                  version: checked.version,
+                  message: null,
+                }
+              : {
+                  state: 'unverified',
+                  version: null,
+                  message:
+                    'Hermes CLI was not found. ModelBridge applied the supported YAML configuration but could not verify it with Hermes.',
+                }
+          } catch (error) {
+            try {
+              const definition = definitions.hermes
+              const restored = rollbackManagedSettings(
+                definition.format,
+                definition.paths,
+                prepared.before,
+                readOptional(prepared.file),
+                prepared.content,
+                prepared.originals,
+              )
+              writeFile(prepared.file, restored)
+              if (previousSavedText === null)
+                await this.credentials.remove(vaultId)
+              else await this.credentials.set(vaultId, previousSavedText)
+              const message =
+                error instanceof Error ? error.message : String(error)
+              await this.credentials.set(
+                this.compatibilityId(prepared.file),
+                JSON.stringify({
+                  state: 'needs-update',
+                  version: null,
+                  message,
+                } satisfies HermesCompatibility),
+              )
+              this.previews.clear()
+            } catch (rollbackError) {
+              throw new Error(
+                `Hermes compatibility check failed and ModelBridge could not safely restore every setting. Review ${prepared.file} before continuing. ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`,
+                { cause: error },
+              )
+            }
+            throw new Error(
+              `Hermes rejected the ModelBridge configuration. The previous managed settings were restored. ${error instanceof Error ? error.message : String(error)}`,
+              { cause: error },
+            )
+          }
+        }
         await this.credentials.set(
           vaultId,
           JSON.stringify({
@@ -1535,6 +1028,11 @@ export class AppConfigurations {
             },
           }),
         )
+        if (hermesCompatibility)
+          await this.credentials.set(
+            this.compatibilityId(prepared.file),
+            JSON.stringify(hermesCompatibility),
+          )
       }
       this.previews.clear()
       return this.status(app)

@@ -1,0 +1,4 @@
+# AGENTS.md requires 80% line coverage; Bun checks each file, not the total.
+[test]
+coverageThreshold = { lines = 0.8, functions = 0.8 }
+coverageSkipTestFiles = true
