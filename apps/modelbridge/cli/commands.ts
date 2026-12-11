@@ -6,6 +6,8 @@ import {
   configurableAppSchema,
 } from '@modelbridge/runtime/apps'
 import {
+  pickerAppFor,
+  pickerApps,
   reasoningEffortSchema,
   roleSchema,
 } from '@modelbridge/runtime/contracts'
@@ -42,15 +44,19 @@ const appId = (value: string) =>
   value === 'codex' ? value : configurableAppSchema.parse(value)
 const statusFields = (value: unknown, field: string) =>
   object.parse(value)[field]
+const splitIds = (ids: string) =>
+  ids
+    .split(',')
+    .map((id) => id.trim())
+    .filter(Boolean)
 const pickerChanges = (ids: string, change: Record<string, unknown>) => ({
-  changes: Object.fromEntries(
-    ids
-      .split(',')
-      .map((id) => id.trim())
-      .filter(Boolean)
-      .map((id) => [id, change]),
-  ),
+  changes: Object.fromEntries(splitIds(ids).map((id) => [id, change])),
 })
+const pickerAppArg = (value: string) => {
+  const app = pickerAppFor(value)
+  if (!app) throw new Error(`Use one of: ${pickerApps.join(', ')}.`)
+  return app
+}
 const onOff = (value: string) => {
   if (value !== 'on' && value !== 'off') throw new Error('Use on or off.')
   return value === 'on'
@@ -231,6 +237,37 @@ export const commands: Command[] = [
         pinnedSourceId:
           args[1] === 'auto' ? null : z.string().uuid().parse(args[1]),
       }),
+    { arguments: 2 },
+  ),
+  action(
+    'models app',
+    'models app <app> <model-id[,model-id...]|all>',
+    'Choose which picker models one app lists (codex, hermes, vscode, ...).',
+    'modelbridge:model-picker',
+    ({ args }) => ({
+      apps: {
+        [pickerAppArg(args[0])]: {
+          models: args[1] === 'all' ? null : splitIds(args[1]),
+        },
+      },
+    }),
+    { arguments: 2 },
+  ),
+  action(
+    'models app-context',
+    'models app-context <app> <tokens|default>',
+    'Cap the context window one app sees so it compacts sooner.',
+    'modelbridge:model-picker',
+    ({ args }) => ({
+      apps: {
+        [pickerAppArg(args[0])]: {
+          contextLimit:
+            args[1] === 'default' ?
+              null
+            : z.coerce.number().int().positive().parse(args[1]),
+        },
+      },
+    }),
     { arguments: 2 },
   ),
   {

@@ -248,7 +248,26 @@ How it routes:
 Routers exist only on the local gateway; hosts never route a client's
 request. A router can't add what a harness lacks: it does not defer tool
 discovery, and it does not compact or hand off a transcript when it changes
-models. Starting a fresh session with a short brief is still up to me.
+models. Starting a fresh session with a short brief is still up to me. The
+Dashboard's Recent requests list shows, for every request, the model and host
+that answered, the app that sent it and, for router models, the route.
+
+## Per-app model lists and context limits
+
+Under **Per-app models** on the Models tab I narrow what each app lists, for
+example only Claude and the two routers in Codex, and give it a context limit
+such as 200k so it compacts sooner. The main picker still decides the full
+set; an app with no selection lists all of it, and a selection that matches
+nothing falls back to all of it. The Apps tab and the automatic app sync use
+the app's own list, and the gateway's `/v1/models` filters by the
+`x-modelbridge-app` header or user agent, so apps that discover models live,
+like Hermes, see only their selection too. From the command line:
+
+```powershell
+modelbridge models app codex claude-opus-5,router/frontier-lite
+modelbridge models app-context hermes 200000
+modelbridge models app codex all   # back to the full picker
+```
 
 ## Usage dashboard and host/client roles
 

@@ -4,9 +4,11 @@ import {
 } from '../harnesses/context-variants'
 import {
   POOL_SOURCE_ID,
+  ROUTER_SOURCE_ID,
   canonicalModelId,
   modelPickerEntrySchema,
   modelPickerSchema,
+  type AppModelSettings,
   type AvailableModel,
   type ModelPickerEntry,
   type ModelPickerSettings,
@@ -160,6 +162,9 @@ export function pickerCandidates(
 export type PickerChange = Partial<{
   [Key in keyof ModelPickerEntry]: ModelPickerEntry[Key] | null
 }>
+export type AppModelChange = Partial<{
+  [Key in keyof AppModelSettings]: AppModelSettings[Key] | null
+}>
 
 // Applies per-model changes (null clears a field, a null change resets the
 // model to defaults) and marks every current model as seen.
@@ -167,7 +172,10 @@ export function updatePicker(
   settings: ModelPickerSettings,
   models: AvailableModel[],
   changes: Record<string, PickerChange | null>,
-  options: { reset?: boolean } = {},
+  options: {
+    reset?: boolean
+    apps?: Record<string, AppModelChange | null>
+  } = {},
 ): ModelPickerSettings {
   const next: ModelPickerSettings['models'] =
     options.reset ? {} : structuredClone(settings.models)
@@ -187,7 +195,61 @@ export function updatePicker(
   }
   const seen = new Set(settings.seen ?? [])
   for (const model of models) seen.add(pickerCanonicalId(model))
-  return modelPickerSchema.parse({ models: next, seen: [...seen].sort() })
+  // A reset returns models to Copilot's defaults but keeps per-app choices.
+  const apps: Record<string, AppModelSettings> = { ...settings.apps }
+  for (const [app, change] of Object.entries(options.apps ?? {})) {
+    const merged: AppModelSettings = { ...(change && apps[app]) }
+    if (change?.models !== undefined) merged.models = change.models ?? undefined
+    if (change?.contextLimit !== undefined)
+      merged.contextLimit = change.contextLimit ?? undefined
+    if (merged.models || merged.contextLimit)
+      apps[app] = Object.fromEntries(
+        Object.entries(merged).filter(([, value]) => value !== undefined),
+      )
+    else delete apps[app]
+  }
+  return modelPickerSchema.parse({
+    models: next,
+    seen: [...seen].sort(),
+    ...(Object.keys(apps).length > 0 && { apps }),
+  })
+}
+
+// The ID a per-app selection stores: router presets by ID, everything else
+// by canonical model so a host change keeps the selection.
+export function appModelKey(model: AvailableModel): string {
+  return model.sourceId === ROUTER_SOURCE_ID ?
+      model.id
+    : pickerCanonicalId(model)
+}
+
+// Narrows the app models for one app. An empty result falls back to every
+// model so an app is never left with nothing to select.
+export function modelsForApp(
+  models: AvailableModel[],
+  settings: ModelPickerSettings,
+  app: string | undefined,
+): AvailableModel[] {
+  const entry = app ? settings.apps?.[app] : undefined
+  if (!entry) return models
+  const allowed = entry.models && new Set(entry.models)
+  const picked =
+    allowed ? models.filter((model) => allowed.has(appModelKey(model))) : models
+  const listed = picked.length ? picked : models
+  const limit = entry.contextLimit
+  if (!limit) return listed
+  return listed.map((model) =>
+    model.contextWindow === undefined || model.contextWindow <= limit ?
+      model
+    : {
+        ...model,
+        contextWindow: limit,
+        contextVariants: false,
+        ...(model.maxOutputTokens !== undefined && {
+          maxOutputTokens: Math.min(model.maxOutputTokens, limit),
+        }),
+      },
+  )
 }
 
 // Maps a previously written model ID (host-qualified, pooled or full-context)

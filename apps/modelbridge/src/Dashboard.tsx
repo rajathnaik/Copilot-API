@@ -308,6 +308,7 @@ function RecentTable({ summary }: { summary: UsageSummary }) {
                     {' '}
                     · {record.source}
                     {record.app && ` · ${usageAppLabels[record.app]}`}
+                    {record.route && ` · router ${record.route}`}
                     {record.access === 'remote' ?
                       ` · remote${record.client ? ` · ${record.client}` : ''}`
                     : ''}

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import {
   POOL_SOURCE_ID,
+  ROUTER_SOURCE_ID,
   canonicalModelId,
   protocolSchema,
   type AvailableModel,
@@ -9,10 +10,11 @@ import {
 } from '../contracts'
 import { resolveSupportedReasoningEffort } from '../providers/copilot-compatibility/reasoning-effort'
 
+export { ROUTER_SOURCE_ID } from '../contracts'
+
 // I route the local gateway's virtual `router/<preset>` models to concrete
 // picker models from the request alone: no extra model call, no transcript
 // replay. The picker selection is the allowlist.
-export const ROUTER_SOURCE_ID = 'router'
 export const ROUTER_SOURCE_LABEL = 'ModelBridge Router'
 export const routerRouteHeader = 'x-modelbridge-route'
 

@@ -56,6 +56,8 @@ export const usageRecordSchema = z
     client: z.string().min(1).max(64).optional(),
     // Added in 0.1.2; older records omit it.
     app: z.enum(usageApps).optional(),
+    // Added in 0.1.19: the router preset and route that picked the model.
+    route: z.string().min(1).max(100).optional(),
   })
   .strict()
 export type UsageRecord = z.infer<typeof usageRecordSchema>

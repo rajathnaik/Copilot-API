@@ -4,8 +4,10 @@ import { expandContextVariants } from '../src/harnesses/context-variants'
 import { createCodexCatalog } from '../src/harnesses/codex-catalog'
 import { createGateway, SourceService } from '../src/runtime'
 import {
+  appModelKey,
   curatedModels,
   equivalentPickerModel,
+  modelsForApp,
   pickerCandidates,
   updatePicker,
 } from '../src/sources/model-picker'
@@ -145,6 +147,66 @@ test('apps configured with a host or full-context ID move to the curated entry',
   expect(equivalentPickerModel(curated, `${hostA}/legacy`)).toBeNull()
 })
 
+test('per-app selections narrow and cap the models one app lists', () => {
+  const curated = curatedModels(listed, { models: {} })
+  const router = model('router', 'frontier-lite')
+  const all = [...curated, router]
+  let settings = updatePicker(
+    { models: {} },
+    listed,
+    {},
+    {
+      apps: {
+        codex: { models: ['claude-opus-5', 'router/frontier-lite'] },
+        hermes: { contextLimit: 200_000 },
+      },
+    },
+  )
+  expect(appModelKey(router)).toBe('router/frontier-lite')
+  expect(modelsForApp(all, settings, 'codex').map((item) => item.id)).toEqual([
+    'pool/claude-opus-5',
+    'router/frontier-lite',
+  ])
+  expect(modelsForApp(all, settings, undefined)).toBe(all)
+  const capped = modelsForApp(all, settings, 'hermes')
+  expect(capped).toHaveLength(3)
+  expect(capped[1]).toMatchObject({
+    contextWindow: 200_000,
+    contextVariants: false,
+  })
+  // A partial change keeps the other field; an emptied app is dropped.
+  settings = updatePicker(
+    settings,
+    listed,
+    {},
+    {
+      apps: {
+        codex: { contextLimit: 128_000 },
+        hermes: { contextLimit: null },
+      },
+    },
+  )
+  expect(settings.apps).toEqual({
+    codex: {
+      models: ['claude-opus-5', 'router/frontier-lite'],
+      contextLimit: 128_000,
+    },
+  })
+  // A selection that matches nothing falls back to every model.
+  settings = updatePicker(
+    settings,
+    listed,
+    {},
+    {
+      apps: { codex: { models: ['gone'] } },
+    },
+  )
+  expect(modelsForApp(all, settings, 'codex')).toHaveLength(3)
+  expect(
+    updatePicker(settings, listed, {}, { apps: { codex: null } }).apps,
+  ).toBeUndefined()
+})
+
 test('the local gateway lists the curated picker while hidden models stay listable and shared lists stay complete', async () => {
   const sources = new SourceService(
     [],
@@ -176,7 +238,11 @@ test('the local gateway lists the curated picker while hidden models stay listab
   })
   const local = createGateway(sources, 'local')
   const headers = { Authorization: 'Bearer local' }
-  const ids = async (gateway: typeof local, url: string, auth = headers) =>
+  const ids = async (
+    gateway: typeof local,
+    url: string,
+    auth: Record<string, string> = headers,
+  ) =>
     (
       (await (await gateway.request(url, { headers: auth })).json()) as {
         data: Array<{ id: string }>
@@ -190,6 +256,22 @@ test('the local gateway lists the curated picker while hidden models stay listab
     }),
   )
   expect(saved).toMatchObject({ models: { two: { visible: true } } })
+  expect(await ids(local, '/v1/models')).toEqual(['pool/one', 'pool/two'])
+  // An app that names itself lists only its own selection.
+  sources.setPicker(
+    updatePicker(
+      sources.pickerSettings(),
+      sources.models(),
+      {},
+      { apps: { hermes: { models: ['two'] } } },
+    ),
+  )
+  expect(
+    await ids(local, '/v1/models', {
+      ...headers,
+      'x-modelbridge-app': 'hermes',
+    }),
+  ).toEqual(['pool/two'])
   expect(await ids(local, '/v1/models')).toEqual(['pool/one', 'pool/two'])
   const remote = createGateway(sources, 'remote', true)
   expect(

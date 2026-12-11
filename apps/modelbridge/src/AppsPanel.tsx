@@ -6,6 +6,7 @@ import type {
 } from '@modelbridge/runtime/apps'
 import {
   expandContextVariants,
+  pickerAppFor,
   preferredVsCodeProtocol,
   type AvailableModel,
   type Role,
@@ -59,7 +60,10 @@ export function AppsPanel({
 }) {
   const [appId, setAppId] = useState(apps[0].id)
   const info = apps.find((item) => item.id === appId) ?? apps[0]
-  const baseModels = status.appModels.filter((model) =>
+  const pickerApp = pickerAppFor(info.id)
+  const listed =
+    (pickerApp && status.appModelsFor[pickerApp]) || status.appModels
+  const baseModels = listed.filter((model) =>
     nativePerModel(info) ?
       model.protocols.length > 0
     : model.protocols.includes(info.protocol),
@@ -105,7 +109,7 @@ export function AppsPanel({
       <ConnectionDetails info={info} base={base} models={models} />
       {info.id === 'codex' ?
         <div className="app-card">
-          <CodexPanel key={settingsRevision} models={status.appModels} />
+          <CodexPanel key={settingsRevision} models={listed} />
         </div>
       : info.automatic ?
         <HarnessSetup

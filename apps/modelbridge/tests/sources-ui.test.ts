@@ -71,6 +71,7 @@ test.skipIf(
         })),
       ),
       appModels: [],
+      appModelsFor: {},
       picker: { models: {} },
       pickerCandidates: [],
       sharing: false,

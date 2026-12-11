@@ -58,6 +58,8 @@ export interface AppStatus {
   models: AvailableModel[]
   // The curated list app integrations and the local /v1/models receive.
   appModels: AvailableModel[]
+  // The models each app lists after its own selection and context limit.
+  appModelsFor: Record<string, AvailableModel[]>
   picker: ModelPickerSettings
   pickerCandidates: PickerCandidate[]
   sharing: boolean

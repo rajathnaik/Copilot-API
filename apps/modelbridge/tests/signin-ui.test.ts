@@ -42,6 +42,7 @@ test.skipIf(
       sourceHealth: {},
       models: [],
       appModels: [],
+      appModelsFor: {},
       picker: { models: {} },
       pickerCandidates: [],
       sharing: false,

@@ -35,6 +35,8 @@ import {
   stateSchema,
   defaultTunnelHealthSettings,
   modelPickerInputSchema,
+  pickerAppFor,
+  pickerApps,
   tunnelHealthSettingsSchema,
 } from '@modelbridge/runtime/contracts'
 import {
@@ -346,13 +348,13 @@ async function initialize(): Promise<void> {
     {
       helper,
       verify: verifyClaude,
-      models: () => sources.appModels(),
+      models: () => sources.appModels('claude-code'),
       origin: () => `http://127.0.0.1:${local.port}`,
     },
     {
       configPath: () => vscodeInstallation?.configPath ?? null,
       verify: verifyVsCode,
-      models: () => sources.appModels(),
+      models: () => sources.appModels('vscode'),
       origin: () => `http://127.0.0.1:${local.port}`,
     },
     hermesConfiguration,
@@ -545,6 +547,9 @@ async function initialize(): Promise<void> {
     sourceHealth: Object.fromEntries(sourceHealth),
     models: sources.models(),
     appModels: sources.appModels(),
+    appModelsFor: Object.fromEntries(
+      pickerApps.map((item) => [item, sources.appModels(item)]),
+    ),
     picker: sources.pickerSettings(),
     pickerCandidates: sources.pickerCandidates(),
     sharing: transport.running,
@@ -650,7 +655,9 @@ async function initialize(): Promise<void> {
     )
     return snapshot()
   })
-  handle('modelbridge:codex-status', () => codex.status(sources.appModels()))
+  handle('modelbridge:codex-status', () =>
+    codex.status(sources.appModels('codex')),
+  )
   handle('modelbridge:claude-discover', async () => {
     const found = await discoverClaude()
     if (
@@ -779,14 +786,14 @@ async function initialize(): Promise<void> {
     return codex.preview(
       value.label,
       value.modelId,
-      sources.appModels(),
+      sources.appModels('codex'),
       snapshot().localUrl,
     )
   })
   handle('modelbridge:codex-revision', (input) =>
     codex.previewRevision(
       z.string().uuid().parse(input),
-      sources.appModels(),
+      sources.appModels('codex'),
       snapshot().localUrl,
     ),
   )
@@ -1072,12 +1079,13 @@ async function initialize(): Promise<void> {
       ),
     )
   })
-  handle('modelbridge:app-config-status', (input) =>
-    appConfigurations.status(
-      configurableAppSchema.parse(input),
-      sources.appModels(),
-    ),
-  )
+  handle('modelbridge:app-config-status', (input) => {
+    const target = configurableAppSchema.parse(input)
+    return appConfigurations.status(
+      target,
+      sources.appModels(pickerAppFor(target)),
+    )
+  })
   handle('modelbridge:app-restore-targets', (): AppRestoreTarget[] => [
     ...(codex.canRestore() ?
       [{ app: 'codex' as const, configPath: codex.configPath }]
@@ -1101,7 +1109,7 @@ async function initialize(): Promise<void> {
       )
     return appConfigurations.preview(target, {
       modelId,
-      models: sources.appModels(),
+      models: sources.appModels(pickerAppFor(target)),
       origin: `http://127.0.0.1:${local.port}`,
       key: state.vault.get('local-access'),
     })
@@ -1131,19 +1139,21 @@ async function initialize(): Promise<void> {
         value.changes ?? {},
         {
           reset: value.reset === true,
+          ...(value.apps && { apps: value.apps }),
         },
       ),
     )
     return snapshot()
   })
   syncApps = async () => {
-    const curated = sources.appModels()
-    if (!curated.length) return
-    if (codex.status(curated).active)
-      await codex.syncCatalog(curated).catch((error: unknown) => {
+    if (!sources.appModels().length) return
+    const codexModels = sources.appModels('codex')
+    if (codex.status(codexModels).active)
+      await codex.syncCatalog(codexModels).catch((error: unknown) => {
         log('Codex catalog sync failed', describeError(error))
       })
     for (const target of configurableApps) {
+      const curated = sources.appModels(pickerAppFor(target))
       const current = appConfigurations.status(target, curated)
       if (
         (target === 'hermes'

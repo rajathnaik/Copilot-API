@@ -273,12 +273,23 @@ export function createGateway(
     context.json({ product: 'ModelBridge', status: 'ready' }),
   )
   // The local gateway lists the curated model picker plus the router presets;
-  // ?all=1 lists every model. Shared gateways always serve the host's full
-  // shared list and never route.
+  // ?all=1 lists every model; an app that names itself sees its own
+  // selection. Shared gateways always serve the host's full shared list and
+  // never route.
   const router =
     sharedOnly ? null : new Router(() => sources.pickerModels(), now)
-  const listed = (all: boolean) =>
-    sharedOnly || all ? sources.models(sharedOnly) : sources.appModels()
+  const listed = (context: Context) => {
+    if (sharedOnly || context.req.query('all') === '1')
+      return sources.models(sharedOnly)
+    const caller = detectApp(
+      context.req.header(appHeader),
+      context.req.header('user-agent'),
+      context.req.header('originator'),
+    )
+    return sources.appModels(
+      caller === 'other' || caller === 'playground' ? undefined : caller,
+    )
+  }
   app.get('/v1/models', async (context) => {
     if (
       context.req.header(refreshHeader) === '1'
@@ -291,7 +302,7 @@ export function createGateway(
         { error: { message: `Unsupported model protocol: ${protocol}` } },
         400,
       )
-    const models = listed(context.req.query('all') === '1')
+    const models = listed(context)
     const filtered =
       protocol ?
         models.filter((model) => preferredVsCodeProtocol(model) === protocol)
@@ -318,7 +329,7 @@ export function createGateway(
     })
   })
   app.get('/v1/codex/models', (context) => {
-    const catalog = createCodexCatalog(listed(context.req.query('all') === '1'))
+    const catalog = createCodexCatalog(listed(context))
     if (!catalog.models.length)
       return context.json(
         {
@@ -402,6 +413,7 @@ export function createGateway(
       let body = parsed
       let routedModel = requestedModel
       let routeLabel: string | undefined
+      let routeName: string | undefined
       if (router && requestedModel.startsWith(`${ROUTER_SOURCE_ID}/`)) {
         const decision = router.route({
           model: requestedModel,
@@ -422,7 +434,8 @@ export function createGateway(
           { ...body, model: routedModel },
           decision.effort,
         )
-        routeLabel = `${decision.preset}/${decision.route}; ${decision.modelName}${decision.effort ? `; ${decision.effort}` : ''}; ${decision.reason}`
+        routeName = `${decision.preset}/${decision.route}`
+        routeLabel = `${routeName}; ${decision.modelName}${decision.effort ? `; ${decision.effort}` : ''}; ${decision.reason}`
       }
       const isPooled =
         !sharedOnly && routedModel.startsWith(`${POOL_SOURCE_ID}/`)
@@ -492,6 +505,7 @@ export function createGateway(
               access: sharedOnly ? 'remote' : 'local',
               ...(client && { client }),
               app,
+              ...(routeName && { route: routeName }),
             }))
         const upstreamProtocol: Protocol =
           mode === 'hub' ? 'responses' : protocol

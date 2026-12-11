@@ -109,6 +109,8 @@ const sharedModelIdsSchema = z
   )
 
 export const POOL_SOURCE_ID = 'pool'
+// The source of the local gateway's virtual router/<preset> models.
+export const ROUTER_SOURCE_ID = 'router'
 export const POOL_SOURCE_LABEL = 'Host Pool (Priority)'
 
 const leadingUuidPrefix =
@@ -231,12 +233,40 @@ export const modelPickerEntrySchema = z
   })
   .strict()
 export type ModelPickerEntry = z.infer<typeof modelPickerEntrySchema>
+// Apps that can narrow the picker; they name themselves to the gateway, so
+// their live model lists follow the selection too.
+export const pickerApps = [
+  'codex',
+  'claude-code',
+  'vscode',
+  'hermes',
+  'openclaw',
+  'opencode',
+  'deepseek',
+] as const
+export type PickerApp = (typeof pickerApps)[number]
+// DeepSeek's terminal and desktop apps share one gateway identity.
+export function pickerAppFor(app: string): PickerApp | undefined {
+  const key = app === 'deepseek-desktop' ? 'deepseek' : app
+  return pickerApps.find((item) => item === key)
+}
+// Per-app narrowing of the picker: which picker models (canonical or router
+// IDs) an app lists, and a context limit that makes the app compact sooner.
+const appKeySchema = z.string().min(1).max(64)
+export const appModelSettingsSchema = z
+  .object({
+    models: z.array(z.string().min(1).max(512)).max(1000).optional(),
+    contextLimit: tokenLimitSchema.optional(),
+  })
+  .strict()
+export type AppModelSettings = z.infer<typeof appModelSettingsSchema>
 // Client-side model picker, keyed by canonical model ID. Models without an
 // entry follow Copilot's picker flag; `seen` marks which models are not new.
 export const modelPickerSchema = z
   .object({
     models: z.record(z.string().min(1).max(512), modelPickerEntrySchema),
     seen: z.array(z.string().min(1).max(512)).max(5000).optional(),
+    apps: z.record(appKeySchema, appModelSettingsSchema).optional(),
   })
   .strict()
 export type ModelPickerSettings = z.infer<typeof modelPickerSchema>
@@ -254,6 +284,21 @@ export const modelPickerInputSchema = z
             extendedContext: z.boolean().nullable(),
             effort: reasoningEffortSchema.nullable(),
             pinnedSourceId: z.string().uuid().nullable(),
+          })
+          .partial()
+          .strict()
+          .nullable(),
+      )
+      .optional(),
+    // Changes one app's settings; null fields, or a null app, go back to the
+    // full picker.
+    apps: z
+      .record(
+        appKeySchema,
+        z
+          .object({
+            models: appModelSettingsSchema.shape.models.unwrap().nullable(),
+            contextLimit: tokenLimitSchema.nullable(),
           })
           .partial()
           .strict()

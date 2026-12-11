@@ -1,7 +1,12 @@
-import type {
-  ModelPickerInput,
-  ReasoningEffort,
+import { useState } from 'react'
+import {
+  pickerAppFor,
+  type ModelPickerInput,
+  type PickerApp,
+  type ReasoningEffort,
 } from '@modelbridge/runtime/contracts'
+import { appModelKey, type AppModelChange } from '@modelbridge/runtime/picker'
+import { apps } from './apps'
 import type { AppStatus, PickerCandidate } from './types'
 import { plural } from './format'
 import type { Run } from './shared'
@@ -178,6 +183,96 @@ export function ModelPicker({
           </tbody>
         </table>
       </div>
+      <AppModels status={status} busy={busy} update={update} />
     </section>
+  )
+}
+
+const contextLimits = [128_000, 200_000, 256_000, 400_000, 1_000_000]
+
+// Narrows what one app lists; the main table above decides the full set.
+function AppModels({
+  status,
+  busy,
+  update,
+}: {
+  status: AppStatus
+  busy: boolean
+  update: (input: ModelPickerInput) => void
+}) {
+  const choices = apps.filter((item) => pickerAppFor(item.id) === item.id)
+  const [appId, setAppId] = useState<PickerApp>('codex')
+  const all = status.appModels
+  if (!all.length) return null
+  const saved = status.picker.apps?.[appId]
+  const selected = new Set(saved?.models ?? all.map(appModelKey))
+  const listed = status.appModelsFor[appId]?.length ?? all.length
+  const save = (change: AppModelChange) => update({ apps: { [appId]: change } })
+  const toggle = (key: string, on: boolean) => {
+    const keys = all
+      .map(appModelKey)
+      .filter((item) => (item === key ? on : selected.has(item)))
+    save({ models: keys.length === all.length ? null : keys })
+  }
+  return (
+    <>
+      <div className="section-head">
+        <h3>Per-app models</h3>
+        <label className="app-picker">
+          App
+          <select
+            value={appId}
+            onChange={(event) => setAppId(event.target.value as PickerApp)}
+          >
+            {choices.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <p className="muted">
+        {plural(listed, 'model')} of {all.length} appear in this app. A context
+        limit makes the app compact its conversation sooner. Configured apps
+        update on their own.
+      </p>
+      <label>
+        Context limit{' '}
+        <select
+          aria-label="Context limit"
+          disabled={busy}
+          value={saved?.contextLimit ?? ''}
+          onChange={(event) =>
+            save({ contextLimit: Number(event.target.value) || null })
+          }
+        >
+          <option value="">Model default</option>
+          {contextLimits.map((limit) => (
+            <option key={limit} value={limit}>
+              {contextLabel(limit)}
+            </option>
+          ))}
+        </select>
+      </label>
+      <ul className="checklist">
+        {all.map((model) => {
+          const key = appModelKey(model)
+          return (
+            <li key={key}>
+              <label className="checkbox">
+                <input
+                  type="checkbox"
+                  disabled={busy}
+                  checked={selected.has(key)}
+                  onChange={(event) => toggle(key, event.target.checked)}
+                />
+                {model.name ?? model.id} <code>{key}</code>
+              </label>
+            </li>
+          )
+        })}
+      </ul>
+    </>
   )
 }

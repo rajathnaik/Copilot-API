@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { AvailableModel, Credentials } from '../src/contracts'
 import { createGateway } from '../src/routing/gateway'
+import type { UsageEntry } from '../src/usage/usage-ledger'
 import {
   Router,
   classifyRequest,
@@ -413,7 +414,10 @@ describe('router presets on the gateway', () => {
       apiKey: 'key',
       shared: false,
     })
-    const gateway = createGateway(sources, 'secret')
+    const recorded: UsageEntry[] = []
+    const gateway = createGateway(sources, 'secret', false, {
+      record: (entry) => recorded.push(entry),
+    })
     const headers = {
       Authorization: 'Bearer secret',
       'Content-Type': 'application/json',
@@ -475,6 +479,11 @@ describe('router presets on the gateway', () => {
       'frontier-lite/deep; GPT Sol; high; first-turn',
     )
     expect(response.headers.get('x-modelbridge-source')).toBe('Host')
+    await response.text()
+    expect(recorded.at(-1)).toMatchObject({
+      source: 'Host',
+      route: 'frontier-lite/deep',
+    })
     expect(sent[0]).toMatchObject({
       model: 'gpt-6.1-sol',
       reasoning: { effort: 'high' },

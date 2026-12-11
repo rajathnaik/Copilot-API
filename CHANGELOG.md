@@ -61,6 +61,13 @@ I record notable ModelBridge changes here, newest first. The
   `router/budget-max` (cost first). The local gateway picks a concrete model
   and reasoning effort per conversation from the request alone: no extra model
   call and no transcript replay. See "Router presets" in the README.
+- **Per-app model lists and context limits.** Each app can list only the
+  models and routers I pick for it, with its own context limit, from
+  "Per-app models" on the Models tab or `models app` and `models app-context`
+  on the CLI. Apps that discover models live, such as Hermes, see the same
+  narrowed list from the gateway.
+- **Which host and model answered.** Recent requests on the Dashboard now also
+  show the router route that picked the model, next to the host and app.
 
 ## 0.1.18: Reliable multi-host switching, fast failover, and legacy host upgrade cleanup
 

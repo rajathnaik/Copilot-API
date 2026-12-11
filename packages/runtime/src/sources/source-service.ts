@@ -37,6 +37,7 @@ import { classifyNetworkFailure } from './network-failure'
 import { routerModels } from '../routing/router-presets'
 import {
   curatedModels,
+  modelsForApp,
   pickerCandidates,
   type PickerCandidate,
 } from './model-picker'
@@ -402,10 +403,14 @@ export class SourceService {
   }
 
   // Models offered to app integrations: the picker plus the router presets
-  // that the picker's models can serve.
-  appModels(): AvailableModel[] {
+  // that the picker's models can serve, narrowed by the app's own selection.
+  appModels(app?: string): AvailableModel[] {
     const curated = this.pickerModels()
-    return [...curated, ...routerModels(curated)]
+    return modelsForApp(
+      [...curated, ...routerModels(curated)],
+      this.picker,
+      app,
+    )
   }
 
   pickerCandidates(): PickerCandidate[] {
