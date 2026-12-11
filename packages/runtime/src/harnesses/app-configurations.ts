@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import {
   applyEdits,
   modify,
@@ -14,6 +15,7 @@ import JSON5 from 'json5'
 import { isScalar, parseDocument, visit } from 'yaml'
 import { z } from 'zod'
 import {
+  modelProtocolHeader,
   preferredVsCodeProtocol,
   type AvailableModel,
   type Credentials,
@@ -157,6 +159,13 @@ const savedSchema = z.object({
 })
 type Saved = z.infer<typeof savedSchema>
 
+const hermesCompatibilitySchema = z.object({
+  state: z.enum(['verified', 'unverified', 'needs-update']),
+  version: z.string().nullable(),
+  message: z.string().nullable(),
+})
+type HermesCompatibility = z.infer<typeof hermesCompatibilitySchema>
+
 export interface AppConfigurationStatus {
   app: ConfigurableApp
   configPath: string
@@ -176,6 +185,7 @@ export interface AppConfigurationStatus {
   pathsStale?: boolean
   canRestore: boolean
   model: string | null
+  hermesCompatibility?: HermesCompatibility
   // The model ModelBridge set as the app's default when it was applied.
   appliedModel?: string | null
   appliedAt: string | null
@@ -207,6 +217,14 @@ export interface ClaudeConfigurationIntegration {
   verify: () => Promise<void>
   models: () => AvailableModel[]
   origin: () => string
+}
+
+export interface HermesConfigurationIntegration {
+  configure(
+    model: string,
+    provider: string,
+    configPath: string,
+  ): Promise<{ version: string | null }>
 }
 
 export interface VsCodeConfigurationIntegration {
@@ -252,6 +270,16 @@ function get(value: unknown, keys: KeyPath): unknown {
     current = current[key]
   }
   return current
+}
+
+function stableObjectOrder(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(stableObjectOrder)
+  if (!isRecord(value)) return value
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [key, stableObjectOrder(value[key])]),
+  )
 }
 
 function setObject(
@@ -701,7 +729,8 @@ const definitions: Record<ConfigurableApp, Definition> = {
                   transport: provider.transport,
                   default_model:
                     provider.key === selected.key ? model.id : group[0].id,
-                  discover_models: false,
+                  discover_models: true,
+                  models_discovered: true,
                   // Hermes accepts a model map with per-model context limits,
                   // which it uses for compression instead of probing each model.
                   models: Object.fromEntries(
@@ -712,7 +741,10 @@ const definitions: Record<ConfigurableApp, Definition> = {
                       : {},
                     ]),
                   ),
-                  extra_headers: { [APP_HEADER]: 'hermes' },
+                  extra_headers: {
+                    [APP_HEADER]: 'hermes',
+                    [modelProtocolHeader]: provider.protocol,
+                  },
                 },
           }
         }),
@@ -733,9 +765,10 @@ const definitions: Record<ConfigurableApp, Definition> = {
         catalogIdsFromList(get(value, ['providers', provider.key, 'models'])),
       ),
     changes: [
-      'providers.modelbridge, providers.modelbridge-messages and providers.modelbridge-responses add ModelBridge at the local gateway once per native API: Claude models use Anthropic Messages, GPT models use Responses and the rest use Chat Completions. Each lists the models chosen in the ModelBridge model picker with their context lengths; providers without models are left out.',
+      'providers.modelbridge, providers.modelbridge-messages and providers.modelbridge-responses add ModelBridge at the local gateway once per native API: Claude models use Anthropic Messages, GPT models use Responses and the rest use Chat Completions. Hermes discovers each filtered model list from ModelBridge and uses the model map for context lengths; providers without models are left out.',
       'Its api_key is this machine’s local key, which only works on 127.0.0.1. Your remote host key is never written.',
       'model is replaced so Hermes defaults to the chosen model on its ModelBridge provider. /model switches between every listed model, including across these providers. Restore puts your previous model block back.',
+      'When Hermes is installed, I use its version and config commands to apply the model selection and check the result. A failed check restores the previous managed settings; without the CLI, I mark the YAML setup unverified.',
       'Other settings and ~/.hermes/.env stay untouched. Start a new Hermes session to apply.',
     ],
   },
@@ -1016,6 +1049,54 @@ function writePrepared(prepared: Prepared) {
   }
 }
 
+function rollbackManagedSettings(
+  format: Format,
+  paths: KeyPath[],
+  before: string | null,
+  current: string | null,
+  expected: string | null,
+  originals: Original[],
+): string | null {
+  if (current === null) return before
+  const originalValue = format.read(before ?? '')
+  const currentValue = format.read(current)
+  const expectedValue = format.read(expected ?? '')
+  for (const keys of paths) {
+    const actual = get(currentValue, keys)
+    if (
+      !isDeepStrictEqual(actual, get(originalValue, keys))
+      && !isDeepStrictEqual(actual, get(expectedValue, keys))
+    )
+      throw new Error(
+        `Hermes settings at ${keys.join('.')} changed during the compatibility check.`,
+      )
+  }
+  let restored = current
+  for (const original of [...originals].sort(
+    (left, right) => right.path.length - left.path.length,
+  )) {
+    if (original.container) {
+      const currentContainer = get(format.read(restored), original.path)
+      if (
+        isRecord(currentContainer)
+        && Object.keys(currentContainer).length === 0
+      )
+        restored = setPath(format, restored, original.path, undefined)
+    } else {
+      restored = setPath(
+        format,
+        restored,
+        original.path,
+        original.present ? original.value : undefined,
+      )
+    }
+  }
+  const restoredValue = format.read(restored)
+  return isRecord(restoredValue) && Object.keys(restoredValue).length === 0 ?
+      null
+    : restored
+}
+
 export class AppConfigurations {
   private readonly previews = new Map<string, Prepared>()
   private writing = false
@@ -1026,6 +1107,7 @@ export class AppConfigurations {
     private readonly home: string = os.homedir(),
     private readonly claude?: ClaudeConfigurationIntegration,
     private readonly vscode?: VsCodeConfigurationIntegration,
+    private readonly hermes?: HermesConfigurationIntegration,
   ) {}
 
   configPath(app: ConfigurableApp): string {
@@ -1048,6 +1130,26 @@ export class AppConfigurations {
 
   private vaultId(app: ConfigurableApp, file: string) {
     return `app-configuration-${app}-${hash(file)}`
+  }
+
+  private compatibilityId(file: string) {
+    return `app-compatibility-hermes-${hash(file)}`
+  }
+
+  private hermesCompatibility(file: string): HermesCompatibility | undefined {
+    const id = this.compatibilityId(file)
+    try {
+      return hermesCompatibilitySchema.parse(
+        JSON.parse(this.credentials.get(id)),
+      )
+    } catch (error) {
+      if (
+        error instanceof Error
+        && error.message === 'No saved credential exists for this source.'
+      )
+        return undefined
+      throw error
+    }
   }
 
   canRestore(app: ConfigurableApp): boolean {
@@ -1075,9 +1177,10 @@ export class AppConfigurations {
     value: unknown,
     credential?: string | null,
   ) {
-    const fields = definitions[app].paths.map(
-      (keys) => get(value, keys) ?? null,
-    )
+    const fields = definitions[app].paths.map((keys) => {
+      const field = get(value, keys) ?? null
+      return app === 'hermes' ? stableObjectOrder(field) : field
+    })
     if (credential !== undefined) fields.push(credential)
     return hash(JSON.stringify(fields))
   }
@@ -1131,6 +1234,8 @@ export class AppConfigurations {
       canRestore: !!saved,
       appliedModel: saved?.applied?.model ?? null,
       appliedAt: saved?.applied?.at ?? null,
+      hermesCompatibility:
+        app === 'hermes' ? this.hermesCompatibility(configPath) : undefined,
       pathsStale:
         (app === 'claude-code'
           && !!saved?.applied
@@ -1590,6 +1695,8 @@ export class AppConfigurations {
       if (action === 'restore') {
         writePrepared(prepared)
         await this.credentials.remove(vaultId)
+        if (app === 'hermes')
+          await this.credentials.remove(this.compatibilityId(prepared.file))
       } else {
         verifyFile(prepared)
         if (prepared.credential) verifyFile(prepared.credential)
@@ -1608,9 +1715,96 @@ export class AppConfigurations {
           credential: saved?.credential ?? prepared.credential?.original,
           applied: saved?.applied ?? null,
         }
+        let hermesProvider: string | undefined
+        if (app === 'hermes' && this.hermes) {
+          const modelBlock = get(
+            definitions.hermes.format.read(prepared.content ?? ''),
+            ['model'],
+          )
+          const provider = get(modelBlock, ['provider'])
+          if (typeof provider !== 'string')
+            throw new Error(
+              'Hermes model provider is missing from the prepared configuration.',
+            )
+          hermesProvider = provider
+        }
         // Originals are saved before writing so a crash never loses them.
+        const previousSavedText = this.savedText(app, prepared.file)
         await this.credentials.set(vaultId, JSON.stringify(next))
         writePrepared(prepared)
+        let hermesCompatibility: HermesCompatibility | undefined
+        if (app === 'hermes' && this.hermes && hermesProvider) {
+          try {
+            const checked = await this.hermes.configure(
+              prepared.model,
+              hermesProvider,
+              prepared.file,
+            )
+            const actual = definitions.hermes.format.read(
+              readOptional(prepared.file) ?? '',
+            )
+            const expected = definitions.hermes.format.read(
+              prepared.content ?? '',
+            )
+            if (
+              !definitions.hermes.paths.every((keys) =>
+                isDeepStrictEqual(get(actual, keys), get(expected, keys)),
+              )
+            )
+              throw new Error(
+                'Hermes changed ModelBridge-managed settings during compatibility validation.',
+              )
+            hermesCompatibility =
+              checked.version ?
+                {
+                  state: 'verified',
+                  version: checked.version,
+                  message: null,
+                }
+              : {
+                  state: 'unverified',
+                  version: null,
+                  message:
+                    'Hermes CLI was not found. ModelBridge applied the supported YAML configuration but could not verify it with Hermes.',
+                }
+          } catch (error) {
+            try {
+              const definition = definitions.hermes
+              const restored = rollbackManagedSettings(
+                definition.format,
+                definition.paths,
+                prepared.before,
+                readOptional(prepared.file),
+                prepared.content,
+                prepared.originals,
+              )
+              writeFile(prepared.file, restored)
+              if (previousSavedText === null)
+                await this.credentials.remove(vaultId)
+              else await this.credentials.set(vaultId, previousSavedText)
+              const message =
+                error instanceof Error ? error.message : String(error)
+              await this.credentials.set(
+                this.compatibilityId(prepared.file),
+                JSON.stringify({
+                  state: 'needs-update',
+                  version: null,
+                  message,
+                } satisfies HermesCompatibility),
+              )
+              this.previews.clear()
+            } catch (rollbackError) {
+              throw new Error(
+                `Hermes compatibility check failed and ModelBridge could not safely restore every setting. Review ${prepared.file} before continuing. ${rollbackError instanceof Error ? rollbackError.message : String(rollbackError)}`,
+                { cause: error },
+              )
+            }
+            throw new Error(
+              `Hermes rejected the ModelBridge configuration. The previous managed settings were restored. ${error instanceof Error ? error.message : String(error)}`,
+              { cause: error },
+            )
+          }
+        }
         await this.credentials.set(
           vaultId,
           JSON.stringify({
@@ -1626,6 +1820,11 @@ export class AppConfigurations {
             },
           }),
         )
+        if (hermesCompatibility)
+          await this.credentials.set(
+            this.compatibilityId(prepared.file),
+            JSON.stringify(hermesCompatibility),
+          )
       }
       this.previews.clear()
       return this.status(app)

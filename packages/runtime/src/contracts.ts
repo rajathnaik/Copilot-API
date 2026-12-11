@@ -17,6 +17,7 @@ export const protocolSchema = z.enum([
   'chat-completions',
 ])
 export type Protocol = z.infer<typeof protocolSchema>
+export const modelProtocolHeader = 'x-modelbridge-protocol'
 export const reasoningEffortSchema = z.enum([
   'none',
   'minimal',

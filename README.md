@@ -67,8 +67,13 @@ and the real two-machine acceptance test are still pending.
   `modelbridge-responses` (Responses, for GPT) and `modelbridge` (Chat
   Completions, for everything else). Each model goes to its best native API,
   which keeps thinking and tool calls intact, and `/model` still switches across
-  all of them. Existing Chat Completions-only setups are moved over
-  automatically on the next sync.
+  all of them. Each provider discovers only its own models from ModelBridge,
+  so newly selected models appear without copying the whole catalog into all
+  three lists. I keep per-model context limits in Hermes's supported metadata
+  map. ModelBridge uses Hermes's `config set` and `config check` commands for
+  the model selection; if Hermes rejects the config, I restore the previous
+  ModelBridge settings and show a "Needs Hermes update" status. Existing Chat
+  Completions-only setups are moved over automatically on the next sync.
 - **Standalone Host shared-model checklist.** The Standalone Host keeps
   "Share all models, including newly discovered ones" on by default. When I
   turn it off, I tick exactly which Copilot models my clients can see, and

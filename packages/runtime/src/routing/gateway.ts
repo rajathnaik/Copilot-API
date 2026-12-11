@@ -10,8 +10,10 @@ import {
   POOL_SOURCE_ID,
   canonicalModelId,
   directProtocols,
+  modelProtocolHeader,
   protocolSchema,
   modelCapabilities,
+  preferredVsCodeProtocol,
   type Model,
   type Protocol,
   type Source,
@@ -310,9 +312,20 @@ export function createGateway(
       || context.req.query('refresh') === '1'
     )
       await sources.refreshIfStale(sharedOnly, options.refreshCooldownMs)
+    const protocol = context.req.header(modelProtocolHeader)
+    if (protocol && !protocolSchema.safeParse(protocol).success)
+      return context.json(
+        { error: { message: `Unsupported model protocol: ${protocol}` } },
+        400,
+      )
+    const models = listed(context.req.query('all') === '1')
+    const filtered =
+      protocol ?
+        models.filter((model) => preferredVsCodeProtocol(model) === protocol)
+      : models
     return context.json({
       object: 'list',
-      data: listed(context.req.query('all') === '1').map((model) => ({
+      data: filtered.map((model) => ({
         id: model.id,
         name: model.name,
         object: 'model',

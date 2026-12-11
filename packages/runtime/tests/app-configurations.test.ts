@@ -8,6 +8,7 @@ import {
   AppConfigurations,
   configurableApps,
   redactSecrets,
+  type HermesConfigurationIntegration,
 } from '../src/harnesses/app-configurations'
 import { CredentialStore } from '../src/credentials/vault'
 import { hash } from '../src/harnesses/codex-config'
@@ -45,7 +46,7 @@ const models: AvailableModel[] = [
 const origin = 'http://127.0.0.1:4321'
 const key = 'mb_local_secret_value'
 
-function fixture() {
+function fixture(hermes?: HermesConfigurationIntegration) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'modelbridge-apps-'))
   directories.push(home)
   const vault = CredentialStore.open(path.join(home, 'credentials.json'))
@@ -53,7 +54,14 @@ function fixture() {
   return {
     home,
     vault,
-    configurations: new AppConfigurations(vault, env, home),
+    configurations: new AppConfigurations(
+      vault,
+      env,
+      home,
+      undefined,
+      undefined,
+      hermes,
+    ),
   }
 }
 
@@ -216,8 +224,12 @@ test('Hermes YAML keeps comments, replaces the model block and restores it', asy
     api_key: key,
     transport: 'anthropic_messages',
     default_model: 'host/claude-opus-4.6',
-    discover_models: false,
-    extra_headers: { 'x-modelbridge-app': 'hermes' },
+    discover_models: true,
+    models_discovered: true,
+    extra_headers: {
+      'x-modelbridge-app': 'hermes',
+      'x-modelbridge-protocol': 'messages',
+    },
   })
   expect(providerModels('modelbridge-messages')).toEqual([
     'host/claude-sonnet-4.5',
@@ -235,7 +247,12 @@ test('Hermes YAML keeps comments, replaces the model block and restores it', asy
   expect(config.providers['modelbridge-responses']).toMatchObject({
     transport: 'codex_responses',
     default_model: 'host/gpt-responses-only',
-    extra_headers: { 'x-modelbridge-app': 'hermes' },
+    discover_models: true,
+    models_discovered: true,
+    extra_headers: {
+      'x-modelbridge-app': 'hermes',
+      'x-modelbridge-protocol': 'responses',
+    },
   })
   expect(providerModels('modelbridge-responses')).toEqual([
     'host/gpt-responses-only',
@@ -329,6 +346,101 @@ test('Hermes moves an older Chat Completions-only setup onto native per-API prov
 
   await configurations.apply(configurations.restore('hermes').id)
   expect(fs.existsSync(file)).toBe(false)
+})
+
+test('Hermes configuration uses its CLI and records the validated version', async () => {
+  const calls: Array<[string, string, string]> = []
+  const hermes: HermesConfigurationIntegration = {
+    configure: async (modelId, provider, configPath) => {
+      calls.push([modelId, provider, configPath])
+      return { version: 'Hermes 1.2.3' }
+    },
+  }
+  const { configurations } = fixture(hermes)
+  const preview = configurations.preview('hermes', {
+    modelId: 'host/claude-opus-4.6',
+    models,
+    origin,
+    key,
+  })
+
+  const status = await configurations.apply(preview.id)
+  expect(calls).toEqual([
+    [
+      'host/claude-opus-4.6',
+      'custom:modelbridge-messages',
+      configurations.configPath('hermes'),
+    ],
+  ])
+  expect(status.hermesCompatibility).toEqual({
+    state: 'verified',
+    version: 'Hermes 1.2.3',
+    message: null,
+  })
+})
+
+test('Hermes rejection rolls back only ModelBridge settings and marks compatibility', async () => {
+  const hermes: HermesConfigurationIntegration = {
+    configure: async (_modelId, _provider, configPath) => {
+      fs.appendFileSync(configPath, 'later_user_setting: keep\n')
+      throw new Error('Hermes config check failed.')
+    },
+  }
+  const { configurations } = fixture(hermes)
+  const file = configurations.configPath('hermes')
+  const original =
+    'model:\n  default: native-model\n  provider: openrouter\nproviders:\n  work:\n    api: https://work/v1\n'
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  fs.writeFileSync(file, original)
+  const preview = configurations.preview('hermes', {
+    modelId: 'host/claude-opus-4.6',
+    models,
+    origin,
+    key,
+  })
+
+  await expect(configurations.apply(preview.id)).rejects.toThrow(
+    'previous managed settings were restored',
+  )
+  expect(parseYaml(fs.readFileSync(file, 'utf8'))).toEqual({
+    ...(parseYaml(original) as Record<string, unknown>),
+    later_user_setting: 'keep',
+  })
+  expect(configurations.status('hermes')).toMatchObject({
+    configured: false,
+    canRestore: false,
+    hermesCompatibility: {
+      state: 'needs-update',
+      version: null,
+      message: 'Hermes config check failed.',
+    },
+  })
+})
+
+test('Hermes rejection removes a config file created by the failed setup', async () => {
+  const hermes: HermesConfigurationIntegration = {
+    configure: async () => {
+      throw new Error('Unsupported Hermes config version.')
+    },
+  }
+  const { configurations } = fixture(hermes)
+  const file = configurations.configPath('hermes')
+  const preview = configurations.preview('hermes', {
+    modelId: 'host/claude-opus-4.6',
+    models,
+    origin,
+    key,
+  })
+
+  await expect(configurations.apply(preview.id)).rejects.toThrow(
+    'previous managed settings were restored',
+  )
+  expect(fs.existsSync(file)).toBe(false)
+  expect(configurations.status('hermes')).toMatchObject({
+    exists: false,
+    canRestore: false,
+    hermesCompatibility: { state: 'needs-update' },
+  })
 })
 
 test('OpenClaw JSON5 is rewritten with a warning and a string model is restored', async () => {

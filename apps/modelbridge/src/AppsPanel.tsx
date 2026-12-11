@@ -247,6 +247,19 @@ function HarnessSetup({
     app !== 'claude-code' && app !== 'vscode',
   )
   const [targetConfigPath, setTargetConfigPath] = useState('')
+  async function refreshHermesStatus() {
+    if (app !== 'hermes') return
+    try {
+      const result = await window.modelbridge.appConfigStatus(app)
+      if (!result.ok) throw new Error(result.error)
+      setState(result.value)
+    } catch (reason) {
+      setError(
+        (current) =>
+          `${current}\n${failure(reason, 'Could not refresh Hermes status.')}`,
+      )
+    }
+  }
   async function run<T>(
     operation: () => Promise<Result<T>>,
     accept: (value: T) => void,
@@ -256,9 +269,13 @@ function HarnessSetup({
     try {
       const result = await operation()
       if (result.ok) accept(result.value)
-      else setError(result.error)
+      else {
+        setError(result.error)
+        await refreshHermesStatus()
+      }
     } catch (reason) {
       setError(failure(reason, `${info.name} setup failed.`))
+      await refreshHermesStatus()
     } finally {
       setBusy(false)
     }
@@ -285,9 +302,12 @@ function HarnessSetup({
     )
   const label =
     state?.error ? 'Unreadable'
+    : state?.hermesCompatibility?.state === 'needs-update' ?
+      'Needs Hermes update'
     : state?.pathsStale ? 'Paths out of date'
     : state?.missingModel ? 'Model unavailable'
     : state?.configured && state.catalogStale ? 'Models out of date'
+    : state?.hermesCompatibility?.state === 'unverified' ? 'Hermes not verified'
     : state?.configured ? 'Uses ModelBridge'
     : state?.externalEdit ? 'Changed outside ModelBridge'
     : state?.exists ? 'Not set up'
@@ -322,6 +342,8 @@ function HarnessSetup({
               || state?.externalEdit
               || state?.catalogStale
               || state?.pathsStale
+              || state?.hermesCompatibility?.state === 'needs-update'
+              || state?.hermesCompatibility?.state === 'unverified'
             ) ?
               'near'
             : state?.configured ? 'ok'
@@ -337,6 +359,20 @@ function HarnessSetup({
           overwrites a file it cannot read.
         </div>
       )}
+      {app === 'hermes'
+        && state?.hermesCompatibility?.state === 'needs-update' && (
+          <div className="notice warn" role="status">
+            Hermes rejected the last ModelBridge setup. The previous managed
+            settings were restored. {state.hermesCompatibility.message} Update
+            Hermes, then preview and apply the setup again.
+          </div>
+        )}
+      {app === 'hermes'
+        && state?.hermesCompatibility?.state === 'unverified' && (
+          <div className="notice warn" role="status">
+            {state.hermesCompatibility.message}
+          </div>
+        )}
       {state?.pathsStale && (
         <div className="notice warn" role="status">
           {app === 'vscode' ?

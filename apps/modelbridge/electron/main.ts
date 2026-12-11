@@ -90,6 +90,7 @@ import {
 import { downloadUpdate, findUpdate, type UpdateState } from './updates'
 import { channels, type Channel, type EmitChunk } from './channels'
 import { controlKeyId, startControlServer } from './control'
+import { createHermesConfigurationIntegration } from './hermes-configuration'
 
 app.setName('ModelBridge')
 app.setAppUserModelId('com.rajathnaik.modelbridge')
@@ -126,6 +127,9 @@ const diagnostics = createDiagnosticsLog(app.getPath('userData'))
 const log = (event: string, detail?: string) => {
   if (!credentialMode) void diagnostics.write(event, detail)
 }
+
+const hermesConfiguration = createHermesConfigurationIntegration()
+
 type Operation<T = unknown> = (
   value: unknown,
   emit?: EmitChunk,
@@ -352,6 +356,7 @@ async function initialize(): Promise<void> {
       models: () => sources.pickerModels(),
       origin: () => `http://127.0.0.1:${local.port}`,
     },
+    hermesConfiguration,
   )
   let codexVerified = false
   let sharingBusy = false
@@ -1136,7 +1141,9 @@ async function initialize(): Promise<void> {
     for (const target of configurableApps) {
       const current = appConfigurations.status(target, curated)
       if (
-        !current.configured
+        (target === 'hermes'
+          && current.hermesCompatibility?.state === 'needs-update')
+        || !current.configured
         || current.pathsStale
         || !(current.catalogStale || current.missingModel)
         || !current.appliedModel

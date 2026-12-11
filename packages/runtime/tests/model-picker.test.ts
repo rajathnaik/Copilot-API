@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import type { AvailableModel } from '../src/contracts'
+import { modelProtocolHeader, type AvailableModel } from '../src/contracts'
 import { expandContextVariants } from '../src/harnesses/context-variants'
 import { createCodexCatalog } from '../src/harnesses/codex-catalog'
 import { createGateway, SourceService } from '../src/runtime'
@@ -195,4 +195,73 @@ test('the local gateway lists the curated picker while hidden models stay listab
   expect(
     await ids(remote, '/v1/models', { Authorization: 'Bearer remote' }),
   ).toHaveLength(4)
+})
+
+test('model protocol header exposes only models assigned to each Hermes transport', async () => {
+  const sources = new SourceService(
+    [],
+    { get: () => 'synthetic', set: () => {}, remove: () => {} },
+    () => {},
+    async () =>
+      Response.json({
+        data: [
+          {
+            id: 'claude',
+            modelbridge: {
+              protocol: 'messages',
+              protocols: ['messages'],
+              upstreamProtocol: 'messages',
+            },
+          },
+          {
+            id: 'gpt',
+            modelbridge: {
+              protocol: 'responses',
+              protocols: ['responses', 'messages', 'chat-completions'],
+              upstreamProtocol: 'responses',
+            },
+          },
+          {
+            id: 'chat-only',
+            modelbridge: {
+              protocol: 'chat-completions',
+              protocols: ['chat-completions'],
+              upstreamProtocol: 'chat-completions',
+            },
+          },
+        ],
+      }),
+  )
+  await sources.add({
+    label: 'Remote',
+    kind: 'remote',
+    baseUrl: 'https://remote.example/v1',
+    protocol: 'responses',
+    apiKey: 'synthetic',
+    shared: true,
+  })
+  const gateway = createGateway(sources, 'local')
+  const list = async (protocol: string) => {
+    const response = await gateway.request('/v1/models', {
+      headers: {
+        Authorization: 'Bearer local',
+        [modelProtocolHeader]: protocol,
+      },
+    })
+    expect(response.status).toBe(200)
+    return (
+      (await response.json()) as { data: Array<{ id: string }> }
+    ).data.map((item) => item.id.split('/').at(-1))
+  }
+
+  expect(await list('messages')).toEqual(['claude'])
+  expect(await list('responses')).toEqual(['gpt'])
+  expect(await list('chat-completions')).toEqual(['chat-only'])
+  const invalid = await gateway.request('/v1/models', {
+    headers: {
+      Authorization: 'Bearer local',
+      [modelProtocolHeader]: 'invalid',
+    },
+  })
+  expect(invalid.status).toBe(400)
 })
