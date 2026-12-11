@@ -7,7 +7,7 @@ The new desktop structure retains the original Copilot API's direct
 authentication, token exchange, forwarding and protocol translations.
 **There is no Copilot SDK integration.**
 
-**Stable release: 0.1.19**, the latest ModelBridge release.
+**Development pre-release: 0.1.19**, the latest ModelBridge release.
 
 I download the unsigned Windows downloads from the
 [ModelBridge 0.1.19 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.19):
