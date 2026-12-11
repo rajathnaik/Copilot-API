@@ -3,7 +3,7 @@
 I record notable ModelBridge changes here, newest first. The
 [README](README.md) describes how the current build works.
 
-## Unreleased: A short, curated model picker for every app
+## 0.1.19: Curated and per-app model pickers, router presets, and larger requests
 
 - **One entry per model, not one per host.** With two hosts serving 30 models
   each, my apps used to see about 90 entries (each host plus the pool). The

@@ -7,36 +7,36 @@ The new desktop structure retains the original Copilot API's direct
 authentication, token exchange, forwarding and protocol translations.
 **There is no Copilot SDK integration.**
 
-**Development pre-release: 0.1.18**, the latest ModelBridge release.
+**Stable release: 0.1.19**, the latest ModelBridge release.
 
 I download the unsigned Windows downloads from the
-[ModelBridge 0.1.18 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.18):
+[ModelBridge 0.1.19 release](https://github.com/rajathnaik/Copilot-API/releases/tag/modelbridge-v0.1.19):
 
-- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.18/ModelBridge.Setup.0.1.18.exe)
-- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.18/ModelBridge.Setup.0.1.18.exe.sha256)
-- [ModelBridge Host portable EXE](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.18/ModelBridgeHost.0.1.18.exe)
-- [ModelBridge Host SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.18/ModelBridgeHost.0.1.18.exe.sha256)
-- [ModelBridge Host standalone Node bundle (ZIP)](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.18/ModelBridgeHost-bundle.0.1.18.zip)
-- [ModelBridge Host standalone bundle SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.18/ModelBridgeHost-bundle.0.1.18.zip.sha256)
+- [Windows installer](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.19/ModelBridge.Setup.0.1.19.exe)
+- [SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.19/ModelBridge.Setup.0.1.19.exe.sha256)
+- [ModelBridge Host portable EXE](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.19/ModelBridgeHost.0.1.19.exe)
+- [ModelBridge Host SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.19/ModelBridgeHost.0.1.19.exe.sha256)
+- [ModelBridge Host standalone Node bundle (ZIP)](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.19/ModelBridgeHost-bundle.0.1.19.zip)
+- [ModelBridge Host standalone bundle SHA256 checksum](https://github.com/rajathnaik/Copilot-API/releases/download/modelbridge-v0.1.19/ModelBridgeHost-bundle.0.1.19.zip.sha256)
 
-I compare `Get-FileHash .\ModelBridge.Setup.0.1.18.exe -Algorithm SHA256`
+I compare `Get-FileHash .\ModelBridge.Setup.0.1.19.exe -Algorithm SHA256`
 with the downloaded checksum before running the installer. Windows may warn
 about an unknown publisher because this development build is not code-signed.
 I use the same installer on the host and client machines (fresh installs default
 to `C:\MB\ModelBridge` and `C:\MB\Data`, customizable in the wizard), run the
-portable `ModelBridgeHost.0.1.18.exe`, or extract
-`ModelBridgeHost-bundle.0.1.18.zip` on a host-only machine. In the extracted
+portable `ModelBridgeHost.0.1.19.exe`, or extract
+`ModelBridgeHost-bundle.0.1.19.zip` on a host-only machine. In the extracted
 folder, I can run `Install-ModelBridgeHost.bat` to install into `C:\MB\Host`
 (or any custom folder) with all data, credentials, logs, and UI profile kept
 portable inside `<host-folder>\data` (nothing stored in `AppData`), run
 `Install-ModelBridgeHost-Prerequisites.bat` to check for Node.js 22+ and the
 Microsoft Dev Tunnels CLI, and start the host with `Start-ModelBridgeHost.cmd`.
-If 0.1.3 or later is installed, I can use **Update to 0.1.18** in the app
+If 0.1.3 or later is installed, I can use **Update to 0.1.19** in the app
 instead of reinstalling.
 
 To build the unsigned Windows development installer locally, I run
 `bun run --cwd apps/modelbridge package:win`. Its output is
-`apps/modelbridge/release/ModelBridge.Setup.0.1.18.exe`. This is a test
+`apps/modelbridge/release/ModelBridge.Setup.0.1.19.exe`. This is a test
 candidate, not a verified production release; installation/upgrade/uninstall
 and the real two-machine acceptance test are still pending.
 
