@@ -156,7 +156,7 @@ test('invalid and oversized catalogs are explicit failures, not empty successful
   }
 })
 
-test('gateway enforces the 8 MiB request limit and streams a result before the upstream finishes', async () => {
+test('gateway rejects oversized requests in the client protocol format and streams a result before the upstream finishes', async () => {
   let stream: ReadableStreamDefaultController<Uint8Array> | undefined
   let forwarded = 0
   const sources = new SourceService(
@@ -187,14 +187,25 @@ test('gateway enforces the 8 MiB request limit and streams a result before the u
     apiKey: 'synthetic-key',
     shared: false,
   })
-  const gateway = createGateway(sources, 'local')
+  const gateway = createGateway(sources, 'local', false, undefined, {
+    maxRequestBytes: 1024,
+  })
   const headers = { Authorization: 'Bearer local' }
   const tooLarge = await gateway.request('/v1/responses', {
     method: 'POST',
     headers,
-    body: 'x'.repeat(8 * 1024 * 1024 + 1),
+    body: 'x'.repeat(1025),
   })
   expect(tooLarge.status).toBe(413)
+  const tooLargeBody = (await tooLarge.json()) as { error: { message: string } }
+  expect(tooLargeBody.error.message).toContain('Start a new session')
+  const tooLargeMessages = await gateway.request('/v1/messages', {
+    method: 'POST',
+    headers,
+    body: 'x'.repeat(1025),
+  })
+  expect(tooLargeMessages.status).toBe(413)
+  expect(await tooLargeMessages.json()).toMatchObject({ type: 'error' })
   expect(forwarded).toBe(0)
   const response = await gateway.request('/v1/responses', {
     method: 'POST',

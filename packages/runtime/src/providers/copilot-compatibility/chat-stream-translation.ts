@@ -477,14 +477,3 @@ function closeThinkingBlockIfOpen(
     state.thinkingBlockOpen = false
   }
 }
-
-export function translateErrorToAnthropicErrorEvent(): AnthropicStreamEventData {
-  return {
-    type: 'error',
-    error: {
-      type: 'api_error',
-      message:
-        'An unexpected error occurred during streaming, retry your request.',
-    },
-  }
-}

@@ -79,6 +79,8 @@ export interface GatewayOptions {
   // Cooldown applied to a host after a failover-worthy failure so subsequent
   // turns skip straight to healthy hosts instead of repeating the timeout.
   unhealthyCooldownMs?: number
+  // Largest accepted request body, checked after authentication.
+  maxRequestBytes?: number
   // Clock override for deterministic tests.
   now?: () => number
 }
@@ -94,6 +96,8 @@ const defaultFailoverHeaderTimeoutMs = 20_000
 const defaultUnhealthyCooldownMs = 60_000
 const maxUnhealthyCooldownMs = 300_000
 const default404RefreshCooldownMs = 15_000
+// Long 1M-context agent turns with screenshots can exceed 8 MiB of JSON.
+export const defaultMaxRequestBytes = 32 * 1024 * 1024
 
 function parseRetryAfterMs(
   header: string | null,
@@ -298,7 +302,19 @@ export function createGateway(
       )
     await next()
   })
-  app.use('*', bodyLimit({ maxSize: 8 * 1024 * 1024 }))
+  const maxRequestBytes = options.maxRequestBytes ?? defaultMaxRequestBytes
+  app.use(
+    '*',
+    bodyLimit({
+      maxSize: maxRequestBytes,
+      onError: (context) =>
+        fail(
+          isMessagesPath(context.req.path) ? 'messages' : 'responses',
+          413,
+          `The request is larger than ModelBridge's ${Math.round(maxRequestBytes / (1024 * 1024))} MiB limit. Start a new session or compact the conversation, and remove large images or attachments.`,
+        ),
+    }),
+  )
   app.get('/health', (context) =>
     context.json({ product: 'ModelBridge', status: 'ready' }),
   )

@@ -44,6 +44,11 @@ I record notable ModelBridge changes here, newest first. The
 - **CLI.** `models picker`, `models picker reset`, `models show <ids>`,
   `models hide <ids>`, `models extended <id> on|off`,
   `models effort <id> <effort|default>`, and `models pin <id> <source-id|auto>`.
+- **Larger requests.** Both the local and shared gateways now accept requests
+  up to 32 MiB (was 8 MiB), so long 1M-context turns with screenshots still
+  fit; the key is checked before the body is read. An oversized request now
+  gets an error in the app's own format that says how to recover, instead of
+  a plain-text "Payload Too Large". The host and client both need this build.
 
 ## 0.1.18: Reliable multi-host switching, fast failover, and legacy host upgrade cleanup
 

@@ -19,7 +19,7 @@
   "scripts": {
     "lint": "eslint --cache .",
     "typecheck": "tsc --noEmit",
-    "test": "bun test ./tests"
+    "test": "bun test ./tests --coverage"
   },
   "dependencies": {
     "@hono/node-server": "^1.19.15",

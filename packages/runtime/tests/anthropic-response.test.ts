@@ -1025,3 +1025,191 @@ describe('OpenAI usage-only stream translation', () => {
     ).toBe(false)
   })
 })
+
+describe('Claude reasoning signatures in Chat Completions streams', () => {
+  const translate = (
+    deltas: Array<{
+      delta: ChatCompletionChunk['choices'][0]['delta']
+      finish?: string
+    }>,
+  ) => {
+    const state: AnthropicStreamState = {
+      messageStartSent: false,
+      messageCompleted: false,
+      contentBlockIndex: 0,
+      contentBlockOpen: false,
+      toolCalls: {},
+      thinkingBlockOpen: false,
+    }
+    const events = deltas.flatMap(({ delta, finish }) =>
+      translateChunkToAnthropicEvents(
+        {
+          id: 'c',
+          object: 'chat.completion.chunk',
+          created: 1,
+          model: 'claude-x',
+          choices: [
+            {
+              index: 0,
+              delta,
+              finish_reason: (finish ?? null) as never,
+              logprobs: null,
+            },
+          ],
+        },
+        state,
+      ),
+    )
+    return [...events, ...flushPendingAnthropicStreamEvents(state)].slice(1)
+  }
+
+  test('signs thinking blocks, folds late reasoning into text and keeps a final signature', () => {
+    expect(
+      translate([
+        { delta: { reasoning_text: 'plan' } },
+        { delta: { content: '', reasoning_opaque: 'sig-1' } },
+        { delta: { content: 'Hi' } },
+        { delta: { reasoning_text: ' there' } },
+        { delta: { reasoning_opaque: 'sig-2' }, finish: 'stop' },
+      ]),
+    ).toEqual([
+      {
+        type: 'content_block_start',
+        index: 0,
+        content_block: { type: 'thinking', thinking: '' },
+      },
+      {
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'thinking_delta', thinking: 'plan' },
+      },
+      {
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'signature_delta', signature: 'sig-1' },
+      },
+      { type: 'content_block_stop', index: 0 },
+      {
+        type: 'content_block_start',
+        index: 1,
+        content_block: { type: 'text', text: '' },
+      },
+      {
+        type: 'content_block_delta',
+        index: 1,
+        delta: { type: 'text_delta', text: 'Hi' },
+      },
+      {
+        type: 'content_block_delta',
+        index: 1,
+        delta: { type: 'text_delta', text: ' there' },
+      },
+      { type: 'content_block_stop', index: 1 },
+      {
+        type: 'content_block_start',
+        index: 2,
+        content_block: { type: 'thinking', thinking: '' },
+      },
+      {
+        type: 'content_block_delta',
+        index: 2,
+        delta: { type: 'thinking_delta', thinking: '' },
+      },
+      {
+        type: 'content_block_delta',
+        index: 2,
+        delta: { type: 'signature_delta', signature: 'sig-2' },
+      },
+      { type: 'content_block_stop', index: 2 },
+      {
+        type: 'message_delta',
+        delta: { stop_reason: 'end_turn', stop_sequence: null },
+        usage: { input_tokens: 0, output_tokens: 0 },
+      },
+      { type: 'message_stop' },
+    ])
+  })
+
+  test('closes thinking before a tool call and each tool block before the next', () => {
+    expect(
+      translate([
+        { delta: { reasoning_text: 'think' } },
+        {
+          delta: {
+            tool_calls: [
+              {
+                index: 0,
+                id: 'call_a',
+                type: 'function',
+                function: { name: 'read', arguments: '{}' },
+              },
+            ],
+          },
+        },
+        {
+          delta: {
+            tool_calls: [
+              {
+                index: 1,
+                id: 'call_b',
+                type: 'function',
+                function: { name: 'grep', arguments: '' },
+              },
+            ],
+          },
+        },
+        { delta: {}, finish: 'tool_calls' },
+      ]),
+    ).toEqual([
+      {
+        type: 'content_block_start',
+        index: 0,
+        content_block: { type: 'thinking', thinking: '' },
+      },
+      {
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'thinking_delta', thinking: 'think' },
+      },
+      {
+        type: 'content_block_delta',
+        index: 0,
+        delta: { type: 'signature_delta', signature: '' },
+      },
+      { type: 'content_block_stop', index: 0 },
+      {
+        type: 'content_block_start',
+        index: 1,
+        content_block: {
+          type: 'tool_use',
+          id: 'call_a',
+          name: 'read',
+          input: {},
+        },
+      },
+      {
+        type: 'content_block_delta',
+        index: 1,
+        delta: { type: 'input_json_delta', partial_json: '{}' },
+      },
+      { type: 'content_block_stop', index: 1 },
+      {
+        type: 'content_block_start',
+        index: 2,
+        content_block: {
+          type: 'tool_use',
+          id: 'call_b',
+          name: 'grep',
+          input: {},
+        },
+      },
+      { type: 'content_block_stop', index: 2 },
+      {
+        type: 'message_delta',
+        delta: { stop_reason: 'tool_use', stop_sequence: null },
+        usage: { input_tokens: 0, output_tokens: 0 },
+      },
+      { type: 'message_stop' },
+    ])
+  })
+})

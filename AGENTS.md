@@ -51,6 +51,9 @@
 - Changed production logic must have at least 80% line coverage. Exercise
   streaming, exact routes, credentials, source-sharing boundaries, restart
   persistence and tunnel failure paths, not only successful discovery.
+  `packages/runtime`'s `test` script runs with `--coverage`, and its
+  `bunfig.toml` fails any runtime file under 80% lines or functions. The apps'
+  Electron and UI code is covered by the native test step instead.
 - Native desktop tests use isolated temporary profiles and synthetic local
   providers. Never launch automated tests against real user profiles, modify
   real harness settings, provision live tunnels or print credentials.
