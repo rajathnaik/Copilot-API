@@ -13,7 +13,12 @@ import {
 import JSON5 from 'json5'
 import { isScalar, parseDocument, visit } from 'yaml'
 import { z } from 'zod'
-import type { AvailableModel, Credentials, Protocol } from '../contracts'
+import {
+  preferredVsCodeProtocol,
+  type AvailableModel,
+  type Credentials,
+  type Protocol,
+} from '../contracts'
 import { atomicWrite, readOptional } from '../credentials/vault'
 import { hash } from './codex-config'
 import {
@@ -406,10 +411,48 @@ const byVersion = (left: AvailableModel, right: AvailableModel) =>
 const servable = (models: AvailableModel[], protocol: Protocol) =>
   models.filter((model) => model.protocols.includes(protocol))
 
+// VS Code and Hermes route each model to its own native API, so any served
+// protocol is enough.
 const servableForApp = (app: ConfigurableApp, models: AvailableModel[]) =>
-  app === 'vscode' ?
+  app === 'vscode' || app === 'hermes' ?
     models.filter((model) => model.protocols.length > 0)
   : servable(models, appProtocols[app])
+
+// Hermes fixes the transport per providers.<key> entry (per-model transports
+// exist only in its built-in provider plugins), so I write one ModelBridge
+// provider per native API and group each model under its preferred one.
+const hermesProviders = [
+  {
+    protocol: 'chat-completions',
+    key: PROVIDER,
+    name: 'ModelBridge',
+    transport: 'chat_completions',
+  },
+  {
+    protocol: 'messages',
+    key: `${PROVIDER}-messages`,
+    name: 'ModelBridge (Messages)',
+    transport: 'anthropic_messages',
+  },
+  {
+    protocol: 'responses',
+    key: `${PROVIDER}-responses`,
+    name: 'ModelBridge (Responses)',
+    transport: 'codex_responses',
+  },
+] as const satisfies readonly {
+  protocol: Protocol
+  key: string
+  name: string
+  transport: string
+}[]
+
+const hermesProviderFor = (model: AvailableModel) =>
+  hermesProviders.find(
+    (provider) => provider.protocol === preferredVsCodeProtocol(model),
+  ) ?? hermesProviders[0]
+
+const hermesLegacyPaths: KeyPath[] = [['providers', PROVIDER], ['model']]
 
 const expandedForApp = (app: ConfigurableApp, models: AvailableModel[]) =>
   expandContextVariants(servableForApp(app, models))
@@ -633,33 +676,52 @@ const definitions: Record<ConfigurableApp, Definition> = {
       return path.join(base, 'config.yaml')
     },
     format: yamlFormat,
-    paths: [['providers', PROVIDER], ['model']],
-    entries: (model, { models, origin, key }) => [
-      {
-        path: ['providers', PROVIDER],
-        value: {
-          name: 'ModelBridge',
-          api: `${origin}/v1`,
-          api_key: key,
-          transport: 'chat_completions',
-          default_model: model.id,
-          discover_models: false,
-          // Hermes accepts a model map with per-model context limits, which it
-          // uses for compression instead of probing each model.
-          models: Object.fromEntries(
-            expandedForApp('hermes', models).map((item) => [
-              item.id,
-              item.contextWindow ? { context_length: item.contextWindow } : {},
-            ]),
-          ),
-          extra_headers: { [APP_HEADER]: 'hermes' },
-        },
-      },
-      {
-        path: ['model'],
-        value: { default: model.id, provider: `custom:${PROVIDER}` },
-      },
+    paths: [
+      ...hermesProviders.map((provider) => ['providers', provider.key]),
+      ['model'],
     ],
+    entries: (model, { models, origin, key }) => {
+      const expanded = expandedForApp('hermes', models)
+      const selected = hermesProviderFor(model)
+      return [
+        ...hermesProviders.map((provider) => {
+          const group = expanded.filter(
+            (item) => hermesProviderFor(item).key === provider.key,
+          )
+          return {
+            path: ['providers', provider.key],
+            // An API with no selected models gets no provider entry.
+            value:
+              group.length === 0 ?
+                undefined
+              : {
+                  name: provider.name,
+                  api: `${origin}/v1`,
+                  api_key: key,
+                  transport: provider.transport,
+                  default_model:
+                    provider.key === selected.key ? model.id : group[0].id,
+                  discover_models: false,
+                  // Hermes accepts a model map with per-model context limits,
+                  // which it uses for compression instead of probing each model.
+                  models: Object.fromEntries(
+                    group.map((item) => [
+                      item.id,
+                      item.contextWindow ?
+                        { context_length: item.contextWindow }
+                      : {},
+                    ]),
+                  ),
+                  extra_headers: { [APP_HEADER]: 'hermes' },
+                },
+          }
+        }),
+        {
+          path: ['model'],
+          value: { default: model.id, provider: `custom:${selected.key}` },
+        },
+      ]
+    },
     model: (value) => {
       const model = get(value, ['model'])
       if (typeof model === 'string') return model
@@ -667,11 +729,13 @@ const definitions: Record<ConfigurableApp, Definition> = {
       return typeof name === 'string' ? name : null
     },
     catalogModels: (value) =>
-      catalogIdsFromList(get(value, ['providers', PROVIDER, 'models'])),
+      hermesProviders.flatMap((provider) =>
+        catalogIdsFromList(get(value, ['providers', provider.key, 'models'])),
+      ),
     changes: [
-      'providers.modelbridge adds ModelBridge as a Chat Completions provider at the local gateway, listing the models chosen in the ModelBridge model picker with their context lengths.',
+      'providers.modelbridge, providers.modelbridge-messages and providers.modelbridge-responses add ModelBridge at the local gateway once per native API: Claude models use Anthropic Messages, GPT models use Responses and the rest use Chat Completions. Each lists the models chosen in the ModelBridge model picker with their context lengths; providers without models are left out.',
       'Its api_key is this machine’s local key, which only works on 127.0.0.1. Your remote host key is never written.',
-      'model is replaced so Hermes defaults to custom:modelbridge and the chosen model. Restore puts your previous model block back.',
+      'model is replaced so Hermes defaults to the chosen model on its ModelBridge provider. /model switches between every listed model, including across these providers. Restore puts your previous model block back.',
       'Other settings and ~/.hermes/.env stay untouched. Start a new Hermes session to apply.',
     ],
   },
@@ -1026,6 +1090,11 @@ export class AppConfigurations {
   ) {
     if (this.fingerprint(app, value, credential) === applied.fingerprint)
       return true
+    const legacyHash = (paths: KeyPath[]) =>
+      hash(JSON.stringify(paths.map((keys) => get(value, keys) ?? null)))
+    // Hermes setups before per-API providers owned only providers.modelbridge.
+    if (app === 'hermes')
+      return legacyHash(hermesLegacyPaths) === applied.fingerprint
     if (app !== 'claude-code') return false
     // Older Claude setups owned fewer paths (fixed-key before helper setup,
     // and 0.1.12 helper/fixed-key setup before modelPicker was added).
@@ -1033,11 +1102,7 @@ export class AppConfigurations {
       ...(!applied.helper ? [claudeLegacyPaths] : []),
       claudeHelperLegacyPaths,
     ]
-    return legacy.some(
-      (paths) =>
-        hash(JSON.stringify(paths.map((keys) => get(value, keys) ?? null)))
-        === applied.fingerprint,
-    )
+    return legacy.some((paths) => legacyHash(paths) === applied.fingerprint)
   }
 
   private credentialFile(app: ConfigurableApp) {
@@ -1119,6 +1184,21 @@ export class AppConfigurations {
           (id) => !expectedSet.has(id),
         ).length
         catalogStale = catalogAdded > 0 || catalogRemoved > 0
+      }
+      if (app === 'hermes' && !catalogStale) {
+        // Same IDs can still sit under the wrong per-API provider, e.g. a
+        // setup written before Claude and GPT models got native transports.
+        const expanded = expandedForApp(app, models)
+        catalogStale = hermesProviders.some((provider) => {
+          const written = catalogIdsFromList(
+            get(value, ['providers', provider.key, 'models']),
+          ).sort()
+          const expected = expanded
+            .filter((item) => hermesProviderFor(item).key === provider.key)
+            .map((item) => item.id)
+            .sort()
+          return JSON.stringify(written) !== JSON.stringify(expected)
+        })
       }
       if (app === 'claude-code' && appliedModel) {
         const limits = claudeLimits(appliedModel, models)

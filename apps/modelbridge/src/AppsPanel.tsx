@@ -28,8 +28,12 @@ import type { VsCodeInstallation } from '../electron/vscode-discovery'
 
 export type TryPreset = Omit<PlaygroundPreset, 'nonce'>
 
+// Apps that send each model over its own best native API.
+const nativePerModel = (info: AppInfo) =>
+  info.id === 'vscode' || info.id === 'hermes'
+
 const probeProtocol = (info: AppInfo, model?: AvailableModel) =>
-  info.id === 'vscode' && model ? preferredVsCodeProtocol(model) : info.protocol
+  nativePerModel(info) && model ? preferredVsCodeProtocol(model) : info.protocol
 
 const multiplier = (model: AvailableModel) => model.premiumMultiplier ?? 0
 
@@ -56,7 +60,7 @@ export function AppsPanel({
   const [appId, setAppId] = useState(apps[0].id)
   const info = apps.find((item) => item.id === appId) ?? apps[0]
   const baseModels = status.appModels.filter((model) =>
-    info.id === 'vscode' ?
+    nativePerModel(info) ?
       model.protocols.length > 0
     : model.protocols.includes(info.protocol),
   )
@@ -90,7 +94,7 @@ export function AppsPanel({
       </label>
       <p className="muted">
         {info.description} Speaks{' '}
-        {info.id === 'vscode' ?
+        {nativePerModel(info) ?
           'Responses, Anthropic Messages and Chat Completions'
         : protocolLabels[info.protocol]}
         .{' '}
@@ -161,7 +165,7 @@ function ConnectionDetails({
         </dd>
         <dt>Endpoint</dt>
         <dd>
-          {info.id === 'vscode' ?
+          {nativePerModel(info) ?
             <>
               <code>
                 POST /v1/responses, /v1/messages, /v1/chat/completions
@@ -906,12 +910,12 @@ function ConnectionTest({
         const total = Array.isArray(data) ? data.length : 0
         if (!models.length)
           throw new Error(
-            info.id === 'vscode' ?
+            nativePerModel(info) ?
               `${plural(total, 'model')} listed, but none are available.`
             : `${plural(total, 'model')} listed, but none serve ${protocolLabels[info.protocol]}.`,
           )
-        return info.id === 'vscode' ?
-            `${plural(total, 'model')} listed; ${models.length} ready for VS Code`
+        return nativePerModel(info) ?
+            `${plural(total, 'model')} listed; ${models.length} ready for ${info.name}`
           : `${plural(total, 'model')} listed; ${models.length} serve ${protocolLabels[info.protocol]}`
       })
       for (const source of role === 'client' ? remotes : [])
@@ -1053,7 +1057,7 @@ function ModelSweep({
       <summary>Test every model (optional)</summary>
       <p className="muted">
         Sends one short request per selected model on{' '}
-        {info.id === 'vscode' ?
+        {nativePerModel(info) ?
           'each model’s best native API'
         : protocolLabels[info.protocol]}
         . On Copilot each request uses premium requests at the model’s

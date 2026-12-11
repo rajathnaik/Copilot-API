@@ -10,6 +10,7 @@ import {
   redactSecrets,
 } from '../src/harnesses/app-configurations'
 import { CredentialStore } from '../src/credentials/vault'
+import { hash } from '../src/harnesses/codex-config'
 import type { AvailableModel } from '../src/contracts'
 
 const directories: string[] = []
@@ -197,38 +198,137 @@ test('Hermes YAML keeps comments, replaces the model block and restores it', asy
   const config = parseYaml(written) as Record<string, Record<string, unknown>>
   expect(config.model).toEqual({
     default: 'host/claude-opus-4.6',
-    provider: 'custom:modelbridge',
+    provider: 'custom:modelbridge-messages',
   })
   expect(config.providers.work).toEqual({
     api: 'https://work/v1',
     key_env: 'WORK_KEY',
   })
-  expect(config.providers.modelbridge).toMatchObject({
+  expect(config.providers.modelbridge).toBeUndefined()
+  const providerModels = (provider: string) =>
+    Object.keys(
+      (config.providers[provider] as { models: Record<string, unknown> })
+        .models,
+    )
+  expect(config.providers['modelbridge-messages']).toMatchObject({
+    name: 'ModelBridge (Messages)',
     api: `${origin}/v1`,
     api_key: key,
-    transport: 'chat_completions',
+    transport: 'anthropic_messages',
+    default_model: 'host/claude-opus-4.6',
     discover_models: false,
     extra_headers: { 'x-modelbridge-app': 'hermes' },
   })
-  const hermesModels = (
-    config.providers.modelbridge as {
-      models: Record<string, { context_length?: number }>
-    }
-  ).models
-  expect(Object.keys(hermesModels)).not.toContain('host/gpt-responses-only')
-  expect(hermesModels['host/claude-opus-4.6']).toBeDefined()
-  expect(configurations.status('hermes', models).catalogStale).toBe(false)
-  expect(() =>
+  expect(providerModels('modelbridge-messages')).toEqual([
+    'host/claude-sonnet-4.5',
+    'host/claude-opus-4.6',
+    'host/claude-haiku-4.5',
+    'host/claude-haiku-5.5',
+  ])
+  expect(
+    (
+      config.providers['modelbridge-messages'] as {
+        models: Record<string, { context_length?: number }>
+      }
+    ).models['host/claude-haiku-5.5'],
+  ).toEqual({ context_length: 200_000 })
+  expect(config.providers['modelbridge-responses']).toMatchObject({
+    transport: 'codex_responses',
+    default_model: 'host/gpt-responses-only',
+    extra_headers: { 'x-modelbridge-app': 'hermes' },
+  })
+  expect(providerModels('modelbridge-responses')).toEqual([
+    'host/gpt-responses-only',
+  ])
+  expect(configurations.status('hermes', models)).toMatchObject({
+    configured: true,
+    catalogStale: false,
+  })
+
+  await configurations.apply(
     configurations.preview('hermes', {
       modelId: 'host/gpt-responses-only',
       models,
       origin,
       key,
-    }),
-  ).toThrow('Choose an available model')
+    }).id,
+  )
+  expect(
+    (parseYaml(fs.readFileSync(file, 'utf8')) as typeof config).model,
+  ).toEqual({
+    default: 'host/gpt-responses-only',
+    provider: 'custom:modelbridge-responses',
+  })
 
   await configurations.apply(configurations.restore('hermes').id)
   expect(parseYaml(fs.readFileSync(file, 'utf8'))).toEqual(parseYaml(original))
+})
+
+test('Hermes moves an older Chat Completions-only setup onto native per-API providers', async () => {
+  const { configurations, vault } = fixture()
+  const file = configurations.configPath('hermes')
+  const chatOnly = models
+    .filter((item) => item.protocols.includes('chat-completions'))
+    .map((item) => ({ ...item, protocol: 'chat-completions' as const }))
+  await configurations.apply(
+    configurations.preview('hermes', {
+      modelId: chatOnly[0].id,
+      models: chatOnly,
+      origin,
+      key,
+    }).id,
+  )
+  const legacy = parseYaml(fs.readFileSync(file, 'utf8')) as {
+    providers: Record<string, unknown>
+    model: unknown
+  }
+  expect(Object.keys(legacy.providers)).toEqual(['modelbridge'])
+  // Earlier builds fingerprinted only providers.modelbridge and model.
+  const vaultId = `app-configuration-hermes-${hash(file)}`
+  const saved = JSON.parse(vault.get(vaultId)) as {
+    applied: { fingerprint: string }
+  }
+  saved.applied.fingerprint = hash(
+    JSON.stringify([legacy.providers.modelbridge, legacy.model]),
+  )
+  vault.set(vaultId, JSON.stringify(saved))
+  expect(configurations.status('hermes', chatOnly)).toMatchObject({
+    configured: true,
+    externalEdit: false,
+    catalogStale: false,
+  })
+
+  // The same IDs now prefer Anthropic Messages, so the layout is stale.
+  const native = models.filter((item) =>
+    item.protocols.includes('chat-completions'),
+  )
+  expect(configurations.status('hermes', native)).toMatchObject({
+    configured: true,
+    catalogStale: true,
+    catalogAdded: 0,
+    catalogRemoved: 0,
+  })
+  await configurations.apply(
+    configurations.preview('hermes', {
+      modelId: native[0].id,
+      models: native,
+      origin,
+      key,
+    }).id,
+  )
+  const upgraded = parseYaml(fs.readFileSync(file, 'utf8')) as {
+    providers: Record<string, unknown>
+    model: unknown
+  }
+  expect(Object.keys(upgraded.providers)).toEqual(['modelbridge-messages'])
+  expect(upgraded.model).toEqual({
+    default: native[0].id,
+    provider: 'custom:modelbridge-messages',
+  })
+  expect(configurations.status('hermes', native).catalogStale).toBe(false)
+
+  await configurations.apply(configurations.restore('hermes').id)
+  expect(fs.existsSync(file)).toBe(false)
 })
 
 test('OpenClaw JSON5 is rewritten with a warning and a string model is restored', async () => {

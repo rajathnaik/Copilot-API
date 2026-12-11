@@ -59,9 +59,16 @@ and the real two-machine acceptance test are still pending.
   re-applies the already configured app integrations (Hermes, OpenCode,
   OpenClaw, DeepSeek, and Claude Code / VS Code when their installation is
   discovered). It logs and skips any app it cannot update safely.
-- **Hermes per-model context.** Hermes now gets `providers.<id>.models` as a
-  dictionary with each model's `context_length`, so `/model` switches mid-chat
-  with the right window. Transport is still configured per provider.
+- **Hermes per-model context and native APIs.** Hermes now gets
+  `providers.<id>.models` as a dictionary with each model's `context_length`,
+  so `/model` switches mid-chat with the right window. Because Hermes fixes the
+  transport per provider entry, I write one ModelBridge provider per native
+  API: `modelbridge-messages` (Anthropic Messages, for Claude),
+  `modelbridge-responses` (Responses, for GPT) and `modelbridge` (Chat
+  Completions, for everything else). Each model goes to its best native API,
+  which keeps thinking and tool calls intact, and `/model` still switches across
+  all of them. Existing Chat Completions-only setups are moved over
+  automatically on the next sync.
 - **Standalone Host shared-model checklist.** The Standalone Host keeps
   "Share all models, including newly discovered ones" on by default. When I
   turn it off, I tick exactly which Copilot models my clients can see, and
