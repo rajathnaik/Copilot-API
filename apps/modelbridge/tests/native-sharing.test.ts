@@ -181,7 +181,7 @@ test.skipIf(
         const denied = await fetch(base + '/responses',{method:'POST',headers,
           body:JSON.stringify({model:sharedSource.id + '/private-model',input:'Must not forward'})})
         if (denied.status !== 404) throw new Error('Guessed hidden model ID bypassed the policy')
-        const localCatalog = await (await fetch(status.localUrl + '/models',{headers:{Authorization:'Bearer '+localKey}})).json()
+        const localCatalog = await (await fetch(status.localUrl + '/models?all=1',{headers:{Authorization:'Bearer '+localKey}})).json()
         const localDirect = localCatalog.data.filter(model => !model.id.startsWith('pool/'))
         const localPooled = localCatalog.data.filter(model => model.id.startsWith('pool/'))
         if (localDirect.length !== 4 || localPooled.length !== 2) throw new Error('Remote model restrictions incorrectly limited local access')

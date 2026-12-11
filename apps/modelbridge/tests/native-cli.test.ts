@@ -129,6 +129,11 @@ test.skipIf(
           || (file.toLowerCase().endsWith('cmd.exe') && args.join(' ').includes('--modelbridge-credential'))
           || (file === process.env.MODELBRIDGE_TEST_CODEX && args.join(' ') === '--version'))
           return execFile(file, args, options, callback)
+        // Hermes is not installed on isolated test machines.
+        if (file === 'hermes') {
+          setImmediate(() => callback(Object.assign(new Error('spawn hermes ENOENT'), { code: 'ENOENT' })))
+          return new EventEmitter()
+        }
         setImmediate(() => callback(new Error('No external services in isolated CLI tests.')))
         return new EventEmitter()
       }
